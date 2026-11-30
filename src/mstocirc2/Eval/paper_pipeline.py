@@ -19,10 +19,14 @@ from matplotlib.lines import Line2D
 
 from ..core import MStoCIRC2Error
 from ..ORF.bsj_truncator import extract_gene_from_orf_header, is_meaningful_gene
+from ..ORF.enzyme_rules import parse_workflow_enzyme
 from .evidence_scorer import (
     build_source_bsj_location,
+    compute_output_orf_window,
+    evaluate_peptide_on_orf,
     is_peptide_crossing_bsj,
     parse_bsj_location,
+    resolve_cleavage_rule_spec,
 )
 from .legacy_predictor import batch_ires_predict, batch_m6a_predict
 from .linear_filter import batch_diamond_alignment_filter, tsv_remove_line_protaid
@@ -190,29 +194,204 @@ def map_to_source_orfs(
     return dic_source_peptides, dic_source_search_orfs
 
 
-def load_orf_fallback_sequences(circ_orf: str) -> dict[str, str]:
-    dic_orf_seqs_fallback: dict[str, str] = {}
-    if not Path(circ_orf).exists():
-        return dic_orf_seqs_fallback
+def _read_orf_fasta_into_map(fasta_path: Path, target: dict[str, str]) -> None:
+    if not fasta_path.exists():
+        return
     cur_id = ""
     cur_seq = ""
     cur_base = ""
-    with Path(circ_orf).open("r", encoding="utf-8", errors="ignore") as handle:
+    with fasta_path.open("r", encoding="utf-8", errors="ignore") as handle:
         for raw_line in handle:
             line = raw_line.strip()
             if line.startswith(">"):
                 if cur_id and cur_seq:
-                    dic_orf_seqs_fallback[cur_id] = cur_seq
-                    dic_orf_seqs_fallback[cur_base] = cur_seq
-                cur_id = line[1:].strip()
+                    target[cur_id] = cur_seq
+                    target.setdefault(cur_base, cur_seq)
+                cur_id = line[1:].strip().split()[0]
                 cur_base = cur_id.split("(")[0]
                 cur_seq = ""
             else:
                 cur_seq += line
         if cur_id and cur_seq:
-            dic_orf_seqs_fallback[cur_id] = cur_seq
-            dic_orf_seqs_fallback[cur_base] = cur_seq
+            target[cur_id] = cur_seq
+            target.setdefault(cur_base, cur_seq)
+
+
+def load_orf_fallback_sequences(circ_orf: str) -> dict[str, str]:
+    dic_orf_seqs_fallback: dict[str, str] = {}
+    orf_path = Path(circ_orf)
+    if not orf_path.exists():
+        return dic_orf_seqs_fallback
+    _read_orf_fasta_into_map(orf_path, dic_orf_seqs_fallback)
+    if orf_path.name == "circRNA_bsj_corf.fasta":
+        for sibling in sorted(orf_path.parent.glob("circRNA_bsj_corf_*.fasta")):
+            if sibling.name.endswith("_nt.fasta"):
+                continue
+            _read_orf_fasta_into_map(sibling, dic_orf_seqs_fallback)
     return dic_orf_seqs_fallback
+
+
+def _resolve_output_source_header(output_orf_id: str, dic_output_to_source: dict[str, str]) -> tuple[str, str]:
+    token = output_orf_id.strip().split()[0] if output_orf_id.strip() else output_orf_id
+    normalized = normalize_orf_header(token)
+    if output_orf_id in dic_output_to_source:
+        return normalized, dic_output_to_source[output_orf_id]
+    if token in dic_output_to_source:
+        return normalized, dic_output_to_source[token]
+    if normalized in dic_output_to_source:
+        return normalized, dic_output_to_source[normalized]
+    return normalized, normalized
+
+
+def filter_and_map_peptides_to_source_orfs(
+    dic_id_peptide: dict[str, str],
+    dic_output_to_source: dict[str, str],
+    dic_source_aa: dict[str, str],
+    dic_circ_orf_bsj_location: dict[str, str],
+    dic_orf_seqs_fallback: dict[str, str],
+    peptide_mods: dict[tuple[str, str, str], set[str]],
+    file_workflows: dict[str, str],
+    min_overhang: int = 2,
+) -> tuple[
+    dict[str, str],
+    dict[str, list[str]],
+    list[tuple[str, str, str, str, int, str, str, int, int, str]],
+    dict[str, tuple[int, int]],
+]:
+    parsed_workflows: dict[str, dict[str, Any]] = {}
+    for wf_path in set(file_workflows.values()):
+        if wf_path:
+            parsed_workflows[wf_path] = parse_workflow_enzyme(wf_path)
+
+    dic_source_peptide_counts: dict[str, dict[tuple[str, str], int]] = {}
+    dic_source_search_orfs: dict[str, list[str]] = {}
+    dic_source_windows: dict[str, tuple[int, int]] = {}
+    filtered_agg: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+
+    for output_orf_id, pep_string in dic_id_peptide.items():
+        normalized_output_orf_id, source_header = _resolve_output_source_header(output_orf_id, dic_output_to_source)
+        full_seq = resolve_full_orf_sequence(source_header, dic_source_aa)
+        bsj_location_str = (
+            dic_circ_orf_bsj_location.get(source_header)
+            or dic_circ_orf_bsj_location.get(source_header.split("(")[0], "0")
+        )
+        bsj_list = parse_bsj_location(bsj_location_str)
+        out_seq = (
+            dic_orf_seqs_fallback.get(normalized_output_orf_id, "")
+            or dic_orf_seqs_fallback.get(output_orf_id, "")
+        )
+        output_window = (
+            compute_output_orf_window(normalized_output_orf_id, source_header, full_seq, out_seq)
+            if full_seq
+            else (0, 0)
+        )
+
+        entry_counts: dict[tuple[str, str], int] = {}
+        for raw_entry in pep_string.strip(";").split(";"):
+            if not raw_entry.strip():
+                continue
+            parts = raw_entry.strip().split("###")
+            if len(parts) < 2:
+                continue
+            ms_id = parts[0].strip()
+            peptide = parts[1].strip().upper()
+            try:
+                count = max(1, int(float(parts[2]))) if len(parts) >= 3 else 1
+            except (TypeError, ValueError):
+                count = 1
+            if not ms_id or not peptide:
+                continue
+            key = (ms_id, peptide)
+            entry_counts[key] = entry_counts.get(key, 0) + count
+
+        for (ms_id, peptide), count in entry_counts.items():
+            mods = (
+                peptide_mods.get((ms_id, peptide, output_orf_id))
+                or peptide_mods.get((ms_id, peptide, normalized_output_orf_id))
+                or set()
+            )
+            wf_path = file_workflows.get(ms_id)
+            wf_rule = parsed_workflows.get(wf_path) if wf_path else None
+            rule_spec = resolve_cleavage_rule_spec(normalized_output_orf_id, wf_rule)
+
+            if not full_seq:
+                passed = False
+                reason = "missing_source_sequence"
+                is_bsj_any = False
+                best_ov = 0
+            else:
+                passed, reason, is_bsj_any, best_ov = evaluate_peptide_on_orf(
+                    peptide=peptide,
+                    source_aa_seq=full_seq,
+                    bsj_list=bsj_list,
+                    output_window=output_window,
+                    mod_values=mods,
+                    rule_spec=rule_spec,
+                    min_overhang=min_overhang,
+                )
+
+            if passed:
+                source_counts = dic_source_peptide_counts.setdefault(source_header, {})
+                source_counts[(ms_id, peptide)] = source_counts.get((ms_id, peptide), 0) + count
+                search_list = dic_source_search_orfs.setdefault(source_header, [])
+                if output_orf_id not in search_list:
+                    search_list.append(output_orf_id)
+                if source_header in dic_source_windows:
+                    prev_l, prev_r = dic_source_windows[source_header]
+                    dic_source_windows[source_header] = (min(prev_l, output_window[0]), max(prev_r, output_window[1]))
+                else:
+                    dic_source_windows[source_header] = output_window
+            else:
+                fkey = (normalized_output_orf_id, source_header, peptide, reason)
+                bucket = filtered_agg.setdefault(
+                    fkey,
+                    {
+                        "is_bsj": is_bsj_any,
+                        "min_ov": best_ov,
+                        "mods": set(),
+                        "samples": {},
+                    },
+                )
+                bucket["is_bsj"] = bucket["is_bsj"] or is_bsj_any
+                bucket["min_ov"] = max(int(bucket["min_ov"]), int(best_ov))
+                bucket["mods"].update(mods)
+                bucket["samples"][ms_id] = bucket["samples"].get(ms_id, 0) + count
+
+    dic_source_peptides = {
+        key: ";".join(
+            f"{ms_id}###{peptide}###{count}"
+            for (ms_id, peptide), count in sorted(value.items(), key=lambda item: (item[0][1], item[0][0]))
+        )
+        for key, value in dic_source_peptide_counts.items()
+    }
+
+    filtered_rows: list[tuple[str, str, str, str, int, str, str, int, int, str]] = []
+    for (corf_id, source_header, peptide, reason), bucket in sorted(
+        filtered_agg.items(), key=lambda item: (item[0][1], item[0][0], item[0][2], item[0][3])
+    ):
+        samples_dict = bucket["samples"]
+        sample_count = len(samples_dict)
+        psm_count = sum(samples_dict.values())
+        samples_str = ";".join(f"{sid}:{samples_dict[sid]}" for sid in sorted(samples_dict.keys()))
+        if samples_str:
+            samples_str += ";"
+        mods_str = "; ".join(sorted(bucket["mods"]))
+        bsj_flag = "yes" if bucket["is_bsj"] else "no"
+        filtered_rows.append(
+            (
+                corf_id,
+                source_header,
+                peptide,
+                bsj_flag,
+                int(bucket["min_ov"]),
+                mods_str,
+                reason,
+                sample_count,
+                psm_count,
+                samples_str,
+            )
+        )
+    return dic_source_peptides, dic_source_search_orfs, filtered_rows, dic_source_windows
 
 
 def resolve_full_orf_sequence(source_header: str, dic_source_aa: dict[str, str]) -> str:
@@ -306,7 +485,10 @@ def circ_orf_tsv_peptide_map(
     corf_clean_il = corf_clean.replace("I", "L")
     corf_s = len(corf_clean)
     coverage_map = ["x"] * corf_s
-    bsj_location_str = dic_circ_orf_bsj_location.get(circ_orf_id.split("(")[0], "0")
+    bsj_location_str = (
+        dic_circ_orf_bsj_location.get(circ_orf_id)
+        or dic_circ_orf_bsj_location.get(circ_orf_id.split("(")[0], "0")
+    )
     bsj_list = parse_bsj_location(bsj_location_str)
     entries = [x.strip().split("###") for x in mgf_pep_score_assemble.strip(";").split(";") if x.strip()]
 
@@ -333,7 +515,7 @@ def circ_orf_tsv_peptide_map(
             if idx == -1:
                 break
             end = idx + len(peptide)
-            current_instance_crossing = is_peptide_crossing_bsj(idx, end, bsj_list)
+            current_instance_crossing = is_peptide_crossing_bsj(idx, end, bsj_list, min_overhang=2)
             if current_instance_crossing:
                 is_crossing = True
             for i in range(idx, min(end, corf_s)):
@@ -448,6 +630,33 @@ def write_circ_peptide_tsv(peptide_rows: list[tuple[str, str, int, int, str, str
         for peptide, orf_id, ms_count, spectral_count, ms_evidence, bsj_spanning in peptide_rows:
             handle.write(
                 f"{peptide}\t{orf_id}\t{ms_count}\t{spectral_count}\t{ms_evidence}\t{bsj_spanning}\n"
+            )
+
+
+def write_filtered_peptides_tsv(
+    filtered_rows: list[tuple[str, str, str, str, int, str, str, int, int, str]],
+    file_path_out: str,
+) -> None:
+    header = "\t".join(
+        [
+            "cORF_ID",
+            "Source_ORF",
+            "Peptide",
+            "BSJ_Spanning",
+            "Min_Overhang",
+            "Modifications",
+            "Filter_Reason",
+            "Sample_Count",
+            "PSM_Count",
+            "Samples",
+        ]
+    )
+    with Path(file_path_out).open("w", encoding="utf-8") as handle:
+        handle.write(header + "\n")
+        for row in filtered_rows:
+            corf_id, source_orf, peptide, bsj_flag, min_ov, mods, reason, sample_count, psm_count, samples = row
+            handle.write(
+                f"{corf_id}\t{source_orf}\t{peptide}\t{bsj_flag}\t{min_ov}\t{mods}\t{reason}\t{sample_count}\t{psm_count}\t{samples}\n"
             )
 
 
@@ -1099,7 +1308,15 @@ def run_translation_validation(
         dic_output_to_source, dic_source_aa, dic_source_orf_coords = build_identity_mapping_from_orf(circ_orf)
     dic_circ_id_seq = read_circ_sequences(circ_seq)
 
-    dic_id_peptide = process_ms_directory(path_ms_input, str(output_dir), file_input_protein)
+    peptide_mods: dict[tuple[str, str, str], set[str]] = {}
+    file_workflows: dict[str, str] = {}
+    dic_id_peptide = process_ms_directory(
+        path_ms_input,
+        str(output_dir),
+        file_input_protein,
+        peptide_mods=peptide_mods,
+        file_workflows=file_workflows,
+    )
     dic_removed_line_peptides = {}
     if file_input_protein != "none":
         dic_id_peptide, dic_removed_line_peptides = tsv_remove_line_protaid(file_input_protein, str(output_dir))
@@ -1129,14 +1346,42 @@ def run_translation_validation(
                             cleaned_dic_id_peptide[circ_id] = ";".join(new_entries)
                     dic_id_peptide = cleaned_dic_id_peptide
 
-    dic_id_peptide, dic_source_search_orfs = map_to_source_orfs(dic_id_peptide, dic_output_to_source)
     dic_circ_orf_bsj_location = build_source_bsj_location(circ_orf, circ_mapping or "", circ_seq)
     dic_circ_strand = circ_forward_reverse(circ_info_omit_file)
     dic_orf_seqs_fallback = load_orf_fallback_sequences(circ_orf)
     known_orf_ids = set(dic_source_aa.keys()) | set(dic_orf_seqs_fallback.keys())
 
+    raw_source_ids = {
+        _resolve_output_source_header(out_id, dic_output_to_source)[1]
+        for out_id in dic_id_peptide.keys()
+    }
+    _raise_for_unmatched_search_ids(raw_source_ids, known_orf_ids)
+
+    (
+        dic_id_peptide,
+        dic_source_search_orfs,
+        filtered_rows,
+        dic_source_windows,
+    ) = filter_and_map_peptides_to_source_orfs(
+        dic_id_peptide=dic_id_peptide,
+        dic_output_to_source=dic_output_to_source,
+        dic_source_aa=dic_source_aa,
+        dic_circ_orf_bsj_location=dic_circ_orf_bsj_location,
+        dic_orf_seqs_fallback=dic_orf_seqs_fallback,
+        peptide_mods=peptide_mods,
+        file_workflows=file_workflows,
+        min_overhang=2,
+    )
+    filtered_out_path = output_dir / "circ_peptide_filtered_out.tsv"
+    write_filtered_peptides_tsv(filtered_rows, str(filtered_out_path))
+    log.info(
+        "Strict BSJ and boundary filtering retained %d source ORFs and filtered out %d peptide records (%s).",
+        len(dic_id_peptide),
+        len(filtered_rows),
+        filtered_out_path,
+    )
+
     valid_source_ids = set(dic_id_peptide.keys())
-    _raise_for_unmatched_search_ids(valid_source_ids, known_orf_ids)
     precomputed: dict[str, dict[str, Any]] = {}
     candidate_orfs: list[tuple[str, str]] = []
     all_peptide_rows: list[tuple[str, str, int, int, str, str]] = []
@@ -1144,11 +1389,19 @@ def run_translation_validation(
         full_seq = resolve_full_orf_sequence(source_header, dic_source_aa)
         if not full_seq:
             continue
-        truncated_seq = resolve_bsj_truncated_orf_sequence(
-            source_header,
-            dic_orf_seqs_fallback,
-            dic_source_search_orfs,
-        )
+        search_orfs_for_source = dic_source_search_orfs.get(source_header, [])
+        if len(search_orfs_for_source) > 1 and source_header in dic_source_windows:
+            w_l, w_r = dic_source_windows[source_header]
+            truncated_seq = full_seq.strip("*")[w_l:w_r]
+        else:
+            truncated_seq = resolve_bsj_truncated_orf_sequence(
+                source_header,
+                dic_orf_seqs_fallback,
+                dic_source_search_orfs,
+            )
+            if not truncated_seq and source_header in dic_source_windows:
+                w_l, w_r = dic_source_windows[source_header]
+                truncated_seq = full_seq.strip("*")[w_l:w_r]
 
         (
             pro_number_score,
@@ -1177,7 +1430,10 @@ def run_translation_validation(
         orf_base = base_id.split("-")[0] if "-" in base_id else base_id
         circ_info_id = extract_circ_info_id(orf_base)
         circ_strand = dic_circ_strand.get(circ_info_id, "NA")
-        bsj_location = dic_circ_orf_bsj_location.get(source_header.split("(")[0], "0")
+        bsj_location = (
+            dic_circ_orf_bsj_location.get(source_header)
+            or dic_circ_orf_bsj_location.get(source_header.split("(")[0], "0")
+        )
         search_orf_str = ",".join(dic_source_search_orfs.get(source_header, [source_header]))
         precomputed[source_header] = {
             "pro_number_score": pro_number_score,

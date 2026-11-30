@@ -119,6 +119,31 @@ def load_peptide_matrix(
 _COUNT_SUFFIX_RE = re.compile(r"\(\d+(?:\|\d+)?\)\s*$")
 
 
+def _split_search_orf_ids(entry: str) -> List[str]:
+    pieces: List[str] = []
+    buf: List[str] = []
+    depth = 0
+    for ch in entry:
+        if ch == "(":
+            depth += 1
+            buf.append(ch)
+        elif ch == ")":
+            if depth > 0:
+                depth -= 1
+            buf.append(ch)
+        elif ch == ";" or (ch == "," and depth == 0):
+            token = "".join(buf).strip()
+            if token:
+                pieces.append(token)
+            buf = []
+        else:
+            buf.append(ch)
+    tail = "".join(buf).strip()
+    if tail:
+        pieces.append(tail)
+    return pieces
+
+
 def parse_circrna_reference(path: str) -> Tuple[pd.DataFrame, Set[str], Set[str]]:
     df = _read_table(path)
     missing = [c for c in ("search_ORF_IDs", "peptide_seq") if c not in df.columns]
@@ -126,8 +151,8 @@ def parse_circrna_reference(path: str) -> Tuple[pd.DataFrame, Set[str], Set[str]
         raise ValueError(f"CircRNA_Reference missing column(s): {missing}")
     search_orf_ids: Set[str] = set()
     for entry in df["search_ORF_IDs"].dropna().astype(str):
-        for piece in entry.split(";"):
-            piece = normalize_protein_id(piece.strip())
+        for piece in _split_search_orf_ids(entry):
+            piece = normalize_protein_id(piece)
             if piece:
                 search_orf_ids.add(piece)
     if not search_orf_ids:

@@ -206,3 +206,11 @@ examples/integrated_run/
 eval_example_full.log
 smoke_script_full.log
 tmp_*
+MStoCIRC2_*/
+results_search/
+results_nonquant/
+results_quant/
+.mstocirc2_runtime/
+log_*.txt
+.ruff_cache/
+Thumbs.db

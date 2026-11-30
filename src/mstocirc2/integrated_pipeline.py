@@ -15,6 +15,7 @@ from .DEA.workflow_strategy import STRATEGY_REGISTRY
 from .fragpipe_workflows import default_workflow_for_command
 from .ORF.command_runner import run_orf_prediction
 from .Search.command_runner import detect_manifest_data_type, resolve_search_runtime, run_search
+from .Search.fasta_assembler import resolve_orf_fasta_for_workflow, resolve_prebuilt_database
 from .Eval.command_runner import run_eval
 
 log = logging.getLogger(__name__)
@@ -47,7 +48,7 @@ def _require_eval_result(eval_dir: Path) -> Path:
     return circ_translation_evidence
 
 def _namespace_to_argv(namespace: argparse.Namespace, keys: Iterable[str]) -> dict[str, object]:
-    return {key: getattr(namespace, key) for key in keys}
+    return {key: getattr(namespace, key, None) for key in keys}
 
 def _manifest_rows(manifest_path: str | Path) -> list[list[str]]:
     rows: list[list[str]] = []
@@ -277,6 +278,8 @@ def _run_orf_stage(args: argparse.Namespace, output_dir: str) -> Path:
                 "min_orf_len",
                 "flank_aa_len",
                 "start_codon",
+                "enzyme",
+                "ref_proteome",
             ],
         ),
         canonical_protein=_canonical_protein_refs(args),
@@ -293,9 +296,11 @@ def _run_search_stage(
     search_outdir: str,
     workflow: str,
 ) -> Path:
+    prebuilt_db = resolve_prebuilt_database(circ_orf_path, workflow_path=workflow)
+    linear_protein = None if prebuilt_db is not None else _canonical_protein_fasta(args)
     search_args = argparse.Namespace(
         circ_orf=circ_orf_path,
-        linear_protein=_canonical_protein_fasta(args),
+        linear_protein=linear_protein,
         workflow=workflow,
         manifest=args.manifest,
         outdir=search_outdir,
@@ -314,6 +319,7 @@ def _run_eval_stage(
     orf_dir: Path,
     search_dir: Path,
     eval_outdir: str,
+    workflow: str | None = None,
 ) -> Path:
     try:
         peptide_table = discover_fragpipe_peptide_table(search_dir)
@@ -328,7 +334,7 @@ def _run_eval_stage(
         circ_file_input=None,
         circ_seq=str(orf_dir / "circRNA_full_length.fasta"),
         circ_info=str(circ_info_path) if circ_info_path.exists() else None,
-        circ_orf=str(orf_dir / "circRNA_bsj_corf.fasta"),
+        circ_orf=str(resolve_orf_fasta_for_workflow(str(orf_dir), workflow_path=workflow) or (orf_dir / "circRNA_bsj_corf.fasta")),
         path_ms_input=str(peptide_table),
         circ_mapping=str(orf_dir / "circRNA_ORF_mapping.tsv"),
         canonical_protein=_canonical_protein_fasta(args),
@@ -399,9 +405,10 @@ def run_non_quant_pipeline(args: argparse.Namespace) -> int:
     search_outdir = _resolve_stage_output(root_out, args.search_output_dir, "search")
     with module_log_context("Search"):
         _log_stage_banner(2, 3, "Search", search_outdir)
+        circ_orf_for_search = resolve_orf_fasta_for_workflow(str(orf_dir), workflow_path=workflow)
         search_dir = _run_search_stage(
             args,
-            circ_orf_path=str(orf_dir / "circRNA_bsj_corf.fasta"),
+            circ_orf_path=str(circ_orf_for_search or (orf_dir / "circRNA_bsj_corf.fasta")),
             search_outdir=search_outdir,
             workflow=workflow,
         )
@@ -414,6 +421,7 @@ def run_non_quant_pipeline(args: argparse.Namespace) -> int:
             orf_dir=orf_dir,
             search_dir=search_dir,
             eval_outdir=eval_outdir,
+            workflow=workflow,
         )
         _log_stage_complete(3, 3, "Eval", eval_dir, eval_dir / "circ_translation_evidence.tsv")
     return 0
@@ -438,9 +446,10 @@ def run_quant_pipeline(args: argparse.Namespace) -> int:
     search_outdir = _resolve_stage_output(root_out, args.search_output_dir, "search")
     with module_log_context("Search"):
         _log_stage_banner(2, 4, "Search", search_outdir)
+        circ_orf_for_search = resolve_orf_fasta_for_workflow(str(orf_dir), workflow_path=workflow)
         search_dir = _run_search_stage(
             args,
-            circ_orf_path=str(orf_dir / "circRNA_bsj_corf.fasta"),
+            circ_orf_path=str(circ_orf_for_search or (orf_dir / "circRNA_bsj_corf.fasta")),
             search_outdir=search_outdir,
             workflow=workflow,
         )
@@ -453,6 +462,7 @@ def run_quant_pipeline(args: argparse.Namespace) -> int:
             orf_dir=orf_dir,
             search_dir=search_dir,
             eval_outdir=eval_outdir,
+            workflow=workflow,
         )
         _log_stage_complete(3, 4, "Eval", eval_dir, eval_dir / "circ_translation_evidence.tsv")
     dea_outdir = _resolve_stage_output(root_out, args.dea_output_dir, "dea")
@@ -501,8 +511,10 @@ def _add_orf_inputs(parser: argparse.ArgumentParser) -> None:
     genome.add_argument("-ciri", "--ciri", dest="CIRI", metavar="<FILE>", default="none", help="Path to the CIRI result file.")
     opt = parser.add_argument_group("ORF settings")
     opt.add_argument("-ml", "--min-orf-len", dest="min_orf_len", metavar="<INT>", type=int, default=6, help="Minimum amino-acid length retained after ORF translation. Valid range: value >= 1. Default: 6.")
-    opt.add_argument("-fl", "--flank-aa-len", dest="flank_aa_len", metavar="<INT>", type=int, default=24, help="Flanking amino-acid window applied during BSJ-aware truncation. Valid range: value >= 0. Default: 24.")
+    opt.add_argument("-fl", "--flank-aa-len", dest="flank_aa_len", metavar="<INT>", type=int, default=35, help="Minimum flanking amino-acid window applied during enzyme-aware BSJ cropping. Valid range: value >= 0. Default: 35.")
     opt.add_argument("-sc", "--start-codon", dest="start_codon", metavar="<CODON_LIST>", default=None, help="Comma-separated DNA start codons used for ORF prediction, for example 'ATG,TTG,CTG,GTG'. Default: ATG,TTG,CTG,GTG.")
+    opt.add_argument("-ez", "--enzyme", dest="enzyme", metavar="<ENZYME>", nargs="+", default=None, help="Protease enzyme name(s) for BSJ-aware ORF cropping, comma- or space-separated (for example trypsin, trypsin_nop, lysc, legumain, gluc, aspn, chymotrypsin, argc). Default: trypsin.")
+    opt.add_argument("-rp", "--ref-proteome", dest="ref_proteome", metavar="<FILE>", nargs="+", default=None, help="Optional reference proteome FASTA file(s) used in the ORF stage to prebuild target+decoy+contaminant FragPipe search database(s). Kept separate from '-cp/--canonical-protein'.")
 
 def _add_fragpipe_inputs(parser: argparse.ArgumentParser) -> None:
     grp = parser.add_argument_group("FragPipe inputs")

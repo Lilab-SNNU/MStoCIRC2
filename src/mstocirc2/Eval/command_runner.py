@@ -29,8 +29,8 @@ def _validate_eval_inputs(args: argparse.Namespace) -> tuple[str, str, str | Non
         circ_dir = Path(args.circ_file_input)
         if not circ_dir.exists():
             raise CLIUsageError(f"Input result directory not found: '{circ_dir}'.")
-        circ_seq = str(circ_dir / "circRNA_full_length.fasta")
-        circ_orf = str(circ_dir / "circRNA_bsj_corf.fasta")
+        circ_seq = args.circ_seq or str(circ_dir / "circRNA_full_length.fasta")
+        circ_orf = args.circ_orf or str(circ_dir / "circRNA_bsj_corf.fasta")
         circ_mapping = args.circ_mapping or str(circ_dir / "circRNA_ORF_mapping.tsv")
         circ_info = args.circ_info or str(circ_dir / "circ_info_omit.gff")
     else:
@@ -160,7 +160,7 @@ def add_eval_subparser(subparsers: argparse._SubParsersAction) -> argparse.Argum
         ),
     )
     opt.add_argument(
-        "--deepcip-path",
+        "-dc", "--deepcip-path",
         dest="deepcip_path",
         metavar="<PATH>",
         default="",

@@ -189,7 +189,7 @@ def _run_differential_analysis_impl(
     conds = design["condition"].unique().tolist()
     group_sizes = [int((design["condition"] == c).sum()) for c in conds]
     log.info(
-        "design: %d samples, conditions: %s（%s）",
+        "design: %d samples, conditions: %s (%s)",
         len(design),
         conds,
         " vs. ".join(str(n) for n in group_sizes),

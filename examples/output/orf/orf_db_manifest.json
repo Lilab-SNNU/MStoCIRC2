@@ -1,0 +1,14 @@
+{
+  "enzymes": [
+    "trypsin"
+  ],
+  "primary_enzyme": "trypsin",
+  "orf_fastas": {
+    "trypsin": "circRNA_bsj_corf.fasta"
+  },
+  "orf_nt_fastas": {
+    "trypsin": "circRNA_bsj_corf_nt.fasta"
+  },
+  "reference_databases": {},
+  "mapping_file": "circRNA_ORF_mapping.tsv"
+}

@@ -229,7 +229,7 @@ def check_duplicate_cli_options(argv: Sequence[str], root_parser: argparse.Argum
             continue
         label = labels[aid]
         hint = ""
-        if dests[aid] in {"canonical_protein", "linear_protein"}:
+        if dests[aid] in {"canonical_protein", "linear_protein", "ref_proteome"}:
             values = _collect_option_values(argv, option_keys_by_action[aid])
             if any(_path_looks_like_python(v) for v in values):
                 hint = (
@@ -288,6 +288,34 @@ def _validate_fasta_list(value: Any, label: str) -> None:
         raise CLIUsageError(f"{label} is required.")
     for path in paths:
         require_fasta_file(path, label)
+
+
+def _validate_optional_fasta_list(value: Any, label: str) -> None:
+    if _is_none(value):
+        return
+    for path in _as_paths(value):
+        require_fasta_file(path, label)
+
+
+def _validate_optional_circ_orf_input(value: Any, label: str) -> None:
+    if _is_none(value):
+        return
+    path = Path(str(value)).expanduser()
+    if path.is_dir():
+        require_existing_dir(path, label)
+        return
+    require_fasta_file(path, label)
+
+
+def _validate_enzyme(value: Any) -> None:
+    if _is_none(value):
+        return
+    from ..ORF.enzyme_rules import parse_enzyme_arg
+
+    try:
+        parse_enzyme_arg(value)
+    except ValueError as exc:
+        raise CLIUsageError(str(exc)) from exc
 
 
 def _validate_orf_input_mode(args: argparse.Namespace) -> None:
@@ -372,6 +400,8 @@ def preflight_cli_args(args: argparse.Namespace) -> None:
         _validate_optional_file(getattr(args, "CIRI", None), "-ciri/--ciri")
         _validate_orf_input_mode(args)
         _validate_start_codon(getattr(args, "start_codon", None))
+        _validate_enzyme(getattr(args, "enzyme", None))
+        _validate_optional_fasta_list(getattr(args, "ref_proteome", None), "-rp/--ref-proteome")
         min_orf_len = getattr(args, "min_orf_len", None)
         if min_orf_len is not None and int(min_orf_len) < 1:
             raise CLIUsageError("'-ml/--min-orf-len' must be >= 1.")
@@ -380,16 +410,39 @@ def preflight_cli_args(args: argparse.Namespace) -> None:
             raise CLIUsageError("'-fl/--flank-aa-len' must be >= 0.")
 
     if command == "search":
-        _validate_optional_file(getattr(args, "circ_orf", None), "-co/--circ-orf", fasta=True)
-        require_fasta_file(getattr(args, "linear_protein"), "-cp/--canonical-protein")
+        _validate_optional_circ_orf_input(getattr(args, "circ_orf", None), "-co/--circ-orf")
+        _validate_optional_file(getattr(args, "linear_protein", None), "-cp/--canonical-protein", fasta=True)
         require_readable_text_file(getattr(args, "manifest"), "-mf/--manifest")
         require_executable(getattr(args, "fragpipe_bin"), "-fb/--fragpipe-bin")
         _validate_optional_file(getattr(args, "workflow", None), "-wf/--workflow")
         _validate_optional_dir(getattr(args, "tools_folder", None), "-td/--tools-dir")
         _validate_optional_executable(getattr(args, "diann_bin", None), "-db/--diann-bin")
         _validate_optional_executable(getattr(args, "python_bin", None), "-py/--python-bin")
+        if _is_none(getattr(args, "linear_protein", None)):
+            from ..Search.command_runner import _resolve_search_workflow
+            from ..Search.fasta_assembler import resolve_prebuilt_database
+
+            wf_path = getattr(args, "workflow", None)
+            if _is_none(wf_path):
+                try:
+                    wf_path = _resolve_search_workflow(None, str(getattr(args, "manifest")))
+                except Exception:
+                    wf_path = None
+            prebuilt_db = resolve_prebuilt_database(
+                str(getattr(args, "circ_orf", None) or ""),
+                workflow_path=str(wf_path) if not _is_none(wf_path) else None,
+            )
+            if prebuilt_db is None:
+                raise CLIUsageError(
+                    "'-cp/--canonical-protein' is required when '-co/--circ-orf' does not resolve to a prebuilt reference database."
+                )
 
     if command in {"nonquant", "quant"}:
+        if len(_as_paths(getattr(args, "canonical_protein", None))) != 1:
+            raise CLIUsageError(
+                "Integrated workflows currently require exactly one '--canonical-protein' FASTA "
+                "because the same reference is reused by FragPipe and translation evaluation."
+            )
         require_readable_text_file(getattr(args, "manifest"), "-mf/--manifest")
         require_executable(getattr(args, "fragpipe_bin"), "-fb/--fragpipe-bin")
         _validate_optional_file(getattr(args, "workflow", None), "-wf/--workflow")

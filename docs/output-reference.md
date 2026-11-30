@@ -53,16 +53,28 @@ Default location:
 - direct `orf` run: the ORF output directory
 - integrated `nonquant`/`quant`: `<root>/orf/`
 
-### 2.1 Core FASTA and mapping files
+### 2.1 Core FASTA, mapping, and manifest files
 
 | File or pattern | Description |
 | --- | --- |
 | `circRNA_full_length.fasta` | Full-length mature circRNA nucleotide FASTA exported by the ORF stage and used as the sequence foundation for downstream translation evaluation. |
-| `circRNA_bsj_corf.fasta` | Final amino-acid FASTA of BSJ-aware circRNA ORFs that is consumed by downstream `search` and `eval` modules. |
+| `circRNA_bsj_corf.fasta` | Final amino-acid FASTA of enzyme-aware BSJ-cropped circRNA ORFs (each side of the BSJ extends across at least `4` cleavage sites and `-fl/--flank-aa-len` amino acids, default `35`). In multi-enzyme runs, this file mirrors the primary enzyme (`trypsin` when present, otherwise the first enzyme listed in `-ez/--enzyme`). |
 | `circRNA_bsj_corf_nt.fasta` | Nucleotide-sequence counterpart of `circRNA_bsj_corf.fasta`, preserving the final ORF set in nucleotide form. |
-| `circRNA_ORF_mapping.tsv` | Mapping table linking each exported final ORF to its source ORF header, source amino-acid sequence, and source nucleotide sequence. |
+| `circRNA_ORF_mapping.tsv` | Unified mapping table with columns `Output_ORF`, `Source_ORF`, `Source_AA_Seq`, and `Source_NT_Seq`, linking each exported search-space ORF (across all requested proteases in multi-enzyme runs) back to its full-length source ORF. |
+| `orf_db_manifest.json` | JSON manifest indexing `enzymes`, `primary_enzyme`, `orf_fastas`, `orf_nt_fastas`, `reference_databases`, and `mapping_file` for automatic downstream resolution by `search`, `nonquant`, and `quant`. |
 
-### 2.2 Conditional annotation file
+### 2.2 Multi-enzyme and optional prebuilt reference database files
+
+When multiple proteases are passed to `-ez/--enzyme` (supported canonical enzymes: `trypsin`, `trypsin_nop`, `lysc`, `legumain`, `gluc`, `aspn`, `chymotrypsin`, `argc`) or when `-rp/--ref-proteome` is provided, the ORF stage writes additional enzyme-specific outputs:
+
+| File or pattern | Description |
+| --- | --- |
+| `circRNA_bsj_corf_<enzyme>.fasta` | Multi-enzyme mode only: amino-acid FASTA of BSJ-cropped circRNA ORFs tailored to `<enzyme>` (headers tagged with `-ORF<t>_<enzyme>(...)`). |
+| `circRNA_bsj_corf_<enzyme>_nt.fasta` | Multi-enzyme mode only: nucleotide counterpart of `circRNA_bsj_corf_<enzyme>.fasta`. |
+| `decoys-contam-database.fasta` | Single-enzyme mode when `-rp/--ref-proteome` is provided: prebuilt FragPipe target-decoy search database combining circRNA ORFs (`PE=2 SV=1`), reference proteome sequences (`PE=1 SV=1`), bundled contaminants (`PE=1 SV=1`), and methionine-retaining `rev_` reverse decoys. |
+| `decoys-contam-database_<enzyme>.fasta` | Multi-enzyme mode when `-rp/--ref-proteome` is provided: per-enzyme prebuilt FragPipe target-decoy search database with the same `ORF + reference proteome + contaminants + rev_ decoys` composition and UniProt-order `PE=2 SV=1` / `PE=1 SV=1` tags. |
+
+### 2.3 Conditional annotation file
 
 | File or pattern | Description |
 | --- | --- |
@@ -79,9 +91,9 @@ Default location:
 
 | File or pattern | Description |
 | --- | --- |
-| `decoys-contam-database.fasta` | Combined target-decoy FASTA assembled from circRNA ORFs, canonical proteins, and bundled contaminant sequences for FragPipe-based searching. |
+| `decoys-contam-database.fasta` | Combined target-decoy FASTA assembled from circRNA ORFs (`PE=2 SV=1`), canonical proteins (`PE=1 SV=1`), bundled contaminants (`PE=1 SV=1`), and methionine-retaining `rev_` decoys. Written inside the search output directory only when no matching prebuilt reference database is reused from the ORF stage. When `-co/--circ-orf` resolves via `orf_db_manifest.json` or `decoys-contam-database*.fasta` to a workflow-matching prebuilt database, Search skips duplicate assembly and points `run.workflow` directly to the prebuilt file. |
 | `fragpipe_input.fp-manifest` | FragPipe-normalized manifest regenerated from the user manifest so that headless FragPipe receives a valid four-column input table. |
-| `run.workflow` | Workflow template copied and rewritten with the absolute database path for the current run. |
+| `run.workflow` | Workflow template copied and rewritten with the absolute database path (either the reused prebuilt database or the search-assembled `decoys-contam-database.fasta`) for the current run. |
 | `fragpipe.run.log` | Live headless FragPipe execution log capturing the launch command and streamed runtime output. |
 
 ### 3.2 FragPipe-native result files
@@ -107,6 +119,8 @@ Default location:
 
 ### 4.1 MS parsing and peptide filtering files
 
+During MS parsing, `eval` reads peptide sequences, counts, and modification strings from FragPipe `peptide.tsv` (`Assigned Modifications`, `Modified Peptide`/`Modified Sequence`), multi-group `combined_peptide.tsv` (`Assigned Modifications`, `Modified.Sequence`), MS-GF+ files, or summary tables, and discovers nearby `.workflow` files to obtain enzyme cleavage rules, `num_enzyme_termini` (`ntt`), and `clip_nTerm_M`.
+
 | File or pattern | Description |
 | --- | --- |
 | `tsv_result.txt` | Initial circRNA-linked peptide evidence table parsed from the supplied MS input after identifier normalization and peptide cleaning. |
@@ -126,12 +140,13 @@ Default location:
 | `deepcircm6a.run.log` | Run log written when DeepCircM6A inference is invoked, recording the executed command and captured stdout/stderr summary. |
 | `deepcircm6a.stderr.log` | Error log written only when DeepCircM6A exits abnormally or fails to generate its expected prediction output. |
 
-### 4.3 Core evaluation result
+### 4.3 Core evaluation results
 
 | File or pattern | Description |
 | --- | --- |
-| `circ_translation_evidence.tsv` | Ranked circRNA translation-potential result table integrating peptide evidence, BSJ-crossing support, IRES prediction, m6A prediction, and a composite coding-function score. |
-| `circ_peptide.tsv` | Peptide-level table of retained circRNA translation-supporting peptides after filtering, with per-sample spectral counts and BSJ-spanning flags. |
+| `circ_translation_evidence.tsv` | Ranked circRNA translation-potential result table integrating strictly validated BSJ-spanning peptide evidence, IRES prediction, m6A prediction, and a composite coding-function score. |
+| `circ_peptide.tsv` | Peptide-level table of retained circRNA translation-supporting peptides after linear-background filtering and strict BSJ/overhang/boundary validation, with per-sample spectral counts and BSJ-spanning flags. |
+| `circ_peptide_filtered_out.tsv` | Audit table recording all circRNA-mapped peptides removed during strict BSJ-spanning (`BSJ_Spanning=yes`, `Min_Overhang >= 2`), truncated N-terminal acetylation, and cleavage-boundary validation, along with observed modifications and explicit filter reasons. |
 
 ### 4.4 Per-sample and visualization outputs
 
@@ -147,35 +162,31 @@ Default location:
 
 ### 5.1 Column list
 
-The exact header depends on whether strand annotation is available.
+The exact header depends on whether gene and strand annotations are available.
 
 Common columns:
 
 1. `circ_ORF_ID`
 2. `search_ORF_IDs`
 3. `circRNA_ID`
-4. `gene`
-5. `IRES_Up50_Center`
-6. `IRES_Up150_Center`
-7. `IRES_Down_Stop`
-8. `m6A_Count`
-9. `cORF_seq`
-10. `cORF_len`
-11. `cORF_map`
-12. `BSJ_peptide_coverage`
-13. `cORF_BSJ_position`
-14. `MS_count`
-15. `total_peptide_count`
-16. `unique_peptide_count`
-17. `peptide_seq`
-18. `BSJ_peptide_support`
-19. `ms_sample_evidence`
-20. `coding_function_score`
-
-Optional columns:
-
-- `gene`
-- `strand`
+4. `gene` (optional)
+5. `strand` (optional)
+6. `IRES_Up50_Center`
+7. `IRES_Up150_Center`
+8. `IRES_Down_Stop`
+9. `m6A_Count`
+10. `cORF_seq`
+11. `cORF_len`
+12. `cORF_map`
+13. `BSJ_peptide_coverage`
+14. `cORF_BSJ_position`
+15. `MS_count`
+16. `total_peptide_count`
+17. `unique_peptide_count`
+18. `peptide_seq`
+19. `BSJ_peptide_support`
+20. `ms_sample_evidence`
+21. `coding_function_score`
 
 `gene` is omitted when no ORF in the run carries a meaningful gene annotation. `strand` is included only when `eval` can read strand information from `circ_info_omit.gff` or a compatible circRNA annotation source.
 
@@ -184,7 +195,7 @@ Optional columns:
 | Column | Meaning |
 | --- | --- |
 | `circ_ORF_ID` | Primary ORF identifier used as the final source-level circRNA ORF record after mapping search-space ORFs back to their biological source ORF. |
-| `search_ORF_IDs` | One or more comma-separated search-space ORF identifiers that were collapsed onto the same source ORF through `circRNA_ORF_mapping.tsv`. |
+| `search_ORF_IDs` | One or more comma-separated search-space ORF identifiers (including multi-enzyme cropped search ORFs) collapsed onto the same `Source_ORF` through `circRNA_ORF_mapping.tsv`. |
 | `circRNA_ID` | Base circRNA identifier extracted from the ORF identifier after removing internal prefix tags such as `F_base_`, `R_exon_`, or similar source-mode markers. |
 | `gene` | Gene label associated with the circRNA/ORF when available; missing values may appear as `none`, `NA`, `unknown`, or similar placeholders depending on input mode. |
 | `strand` | Strand annotation for the circRNA, typically `+` or `-`, when the upstream ORF workflow provided usable annotation. |
@@ -195,13 +206,13 @@ Optional columns:
 | `cORF_seq` | Full source amino-acid sequence of the candidate circRNA ORF from `circRNA_ORF_mapping.tsv`. |
 | `cORF_len` | Length of the full source `cORF_seq` after excluding the terminal stop marker from the amino-acid count. |
 | `cORF_map` | Sequence-length map string on the full source ORF showing BSJ positions and peptide-supported amino-acid positions. |
-| `BSJ_peptide_coverage` | Fraction of amino-acid positions in the BSJ-truncated search ORF (default ±24 amino acids around the BSJ in `circRNA_bsj_corf.fasta`) covered by at least one retained peptide. |
+| `BSJ_peptide_coverage` | Fraction of amino-acid positions in the enzyme-aware BSJ-cropped search ORF window (default at least `4` cleavage sites and `>= 35` amino acids flanking each side of the BSJ via `-fl 35`, or the merged window when multiple enzyme search ORFs map to the same source ORF) covered by at least one retained peptide. |
 | `cORF_BSJ_position` | Internal BSJ position code copied from the ORF/mapping context; multiple BSJ sites are separated by `|`. |
 | `MS_count` | Number of distinct retained MS sample IDs or evidence-source IDs supporting this ORF. |
 | `total_peptide_count` | Total retained peptide-support count summed across all retained peptide entries after collapsing repeated sample-peptide observations. |
 | `unique_peptide_count` | Number of distinct retained peptide sequences supporting this ORF. |
 | `peptide_seq` | Semicolon-separated compact peptide summary showing peptide identity plus evidence counts. |
-| `BSJ_peptide_support` | Boolean flag indicating whether the ORF has at least one retained peptide that crosses the BSJ. Values are `True` or `False`. |
+| `BSJ_peptide_support` | Boolean flag indicating whether the ORF has at least one retained peptide that crosses the BSJ with `Min_Overhang >= 2` (`True` or `False`). Under strict BSJ filtering, all retained ORFs satisfy `True`. |
 | `ms_sample_evidence` | Semicolon-separated `sample_or_source_id:count` summary of aggregated evidence counts per MS sample or source identifier. |
 | `coding_function_score` | Composite ranking score used to sort circRNA ORFs by predicted coding/translation potential. Higher values indicate stronger integrated support. |
 
@@ -211,64 +222,53 @@ Optional columns:
 
 Its character rules are:
 
-- lowercase amino-acid letters: the residue is covered only by peptide evidence that does not cross the BSJ
-- uppercase amino-acid letters: the residue is covered by at least one peptide that crosses the BSJ, which is stronger circRNA-specific support
+- uppercase amino-acid letters: the residue is covered by at least one BSJ-spanning peptide (`Min_Overhang >= 2`), which provides direct circRNA-specific translation support
+- lowercase amino-acid letters: the residue is covered only by a non-BSJ-spanning occurrence of a retained peptide (for example, a repeated motif elsewhere in a rolling-circle ORF)
 - `x`: no retained peptide evidence covers this amino-acid position
 - `|`: an inserted BSJ separator marking the BSJ site in the displayed map
 - terminal `*`: retained only when the original ORF sequence itself contains a stop marker
 
 Practical interpretation:
 
-- a long uppercase block usually indicates high-value BSJ-spanning peptide support
-- lowercase-only support still indicates translation evidence, but not direct BSJ crossing
-- `x`-rich maps indicate sparse peptide support across the ORF
+- a contiguous uppercase block straddling `|` indicates direct BSJ-spanning peptide support
+- `x`-rich maps indicate sparse peptide support across the full ORF
 
 ### 5.4 How to read `peptide_seq`
 
 `peptide_seq` uses the format:
 
 ```text
-PEPTIDE(ms_hit_count|total_count);another_peptide(ms_hit_count|total_count)
+PEPTIDE(ms_hit_count|total_count);ANOTHERPEPTIDE(ms_hit_count|total_count)
 ```
 
 Rules:
 
-- uppercase peptide entry: the peptide belongs to the BSJ-crossing peptide set for this ORF
-- lowercase peptide entry: the peptide supports the ORF but does not cross the BSJ
+- uppercase peptide entry: the peptide belongs to the BSJ-spanning peptide set (`Min_Overhang >= 2`) for this ORF; under strict BSJ validation, all retained peptides are uppercase
+- lowercase peptide entry: reserved for non-BSJ-crossing peptide entries if present
 - `ms_hit_count`: number of distinct retained MS sample IDs or evidence-source IDs supporting that peptide
 - `total_count`: aggregated retained count for that peptide after collapsing repeated entries from the parsed MS table
 
 Example:
 
 ```text
-HSLTTLTEQWIILR(1|6);llteisslwdgcqk(1|5)
+HSLTTLTEQWIILR(1|6)
 ```
 
-This means:
-
-- `HSLTTLTEQWIILR` is a BSJ-crossing peptide, supported by 1 distinct sample/source ID with an aggregated retained count of 6
-- `llteisslwdgcqk` is a non-BSJ-crossing peptide, supported by 1 distinct sample/source ID with an aggregated retained count of 5
+This means `HSLTTLTEQWIILR` is a BSJ-spanning peptide supported by 1 distinct sample/source ID with an aggregated retained count of 6.
 
 ### 5.5 How to read `cORF_BSJ_position`
 
-`cORF_BSJ_position` is the internal BSJ location code inherited from the ORF header or ORF mapping context and is used by MStoCIRC2 to decide whether a peptide crosses the BSJ.
+`cORF_BSJ_position` is the internal BSJ location code inherited from the ORF header or ORF mapping context and is used by MStoCIRC2 to evaluate BSJ crossing and overhang length.
 
 Important notes:
 
 - a single value means one BSJ site is represented in the current ORF frame
 - multiple values separated by `|` indicate repeated or multiple BSJ positions in the ORF representation
-- decimal suffixes are preserved from the internal ORF encoding and should be treated as internal BSJ-position markers rather than as standalone biological scores
+- decimal suffixes (`.1`, `.2`, `.3`) encode codon-frame position at the BSJ and are preserved from the internal ORF encoding rather than representing standalone biological scores
 
 ### 5.6 How to read `BSJ_peptide_support`
 
-`BSJ_peptide_support` is a boolean summary of whether the ORF has direct BSJ-crossing peptide support.
-
-Rules:
-
-- `True`: at least one retained peptide for this ORF crosses the BSJ
-- `False`: retained peptide support exists, but none of the retained peptides cross the BSJ
-
-This column mirrors the uppercase/lowercase rule used in `peptide_seq`: if any peptide entry appears in uppercase, the ORF is marked `True`.
+`BSJ_peptide_support` is a boolean summary of whether the ORF has direct BSJ-spanning peptide support (`Min_Overhang >= 2`). Because `eval` strictly filters out non-BSJ peptides and boundary artifacts before scoring, retained ORFs carry `BSJ_peptide_support = True` and uppercase entries in `peptide_seq`.
 
 ### 5.7 How `coding_function_score` is built
 
@@ -278,15 +278,15 @@ It combines:
 
 - IRES support
 - m6A support
-- BSJ-truncated peptide coverage on the ORF
-- BSJ-crossing peptide evidence
-- non-BSJ-crossing peptide evidence
+- BSJ-cropped search ORF peptide coverage (`BSJ_peptide_coverage`)
+- BSJ-spanning peptide evidence (spectral count, unique peptide count, and MS sample count)
+- non-BSJ-spanning peptide evidence (when applicable)
 
-In the current implementation, BSJ-crossing peptide evidence contributes more heavily than non-BSJ-crossing evidence, so ORFs with direct BSJ-spanning peptide support are intentionally prioritized.
+BSJ-spanning peptide evidence contributes the largest weight, prioritizing ORFs with strong, reproducible cross-BSJ support.
 
 ## 6. Detailed Field Guide for `circ_peptide.tsv`
 
-`circ_peptide.tsv` lists each retained peptide that supports a circRNA ORF after mass-spec parsing and canonical-protein filtering. Each row corresponds to one peptide assigned to one source ORF.
+`circ_peptide.tsv` lists each retained peptide that supports a circRNA ORF after mass-spec parsing, canonical-protein linear-background filtering, and strict BSJ/overhang/cleavage-boundary validation. Each row corresponds to one retained peptide assigned to one full-length source ORF.
 
 ### 6.1 Column list
 
@@ -302,20 +302,62 @@ In the current implementation, BSJ-crossing peptide evidence contributes more he
 | Column | Meaning |
 | --- | --- |
 | `circ_peptide` | Uppercase amino-acid sequence of the retained peptide. |
-| `circ_ORF_ID` | Source-level circRNA ORF identifier to which the peptide is mapped. |
+| `circ_ORF_ID` | Source-level circRNA ORF identifier (`Source_ORF`) to which the peptide is mapped. |
 | `MS_count` | Number of distinct MS sample IDs or evidence-source IDs supporting this peptide on the ORF. |
 | `spectral_count` | Total retained spectral count for this peptide on the ORF after collapsing repeated sample-peptide observations. |
-| `MS_sample_evidence` | Semicolon-separated `sample_or_source_id:count` summary for this peptide. |
-| `BSJ_Spanning` | `yes` if the peptide crosses the BSJ on the ORF; otherwise `no`. |
+| `MS_sample_evidence` | Semicolon-separated `sample_or_source_id:count;` summary for this peptide. |
+| `BSJ_Spanning` | `yes` when the peptide crosses the BSJ on the source ORF with `Min_Overhang >= 2`; under strict BSJ validation, all retained rows in `circ_peptide.tsv` have `BSJ_Spanning = yes`. |
 
-## 7. DEA Module Outputs
+## 7. Detailed Field Guide for `circ_peptide_filtered_out.tsv`
+
+`circ_peptide_filtered_out.tsv` records every circRNA-mapped peptide rejected during strict BSJ, overhang, truncated N-terminal acetylation, and cleavage-boundary validation in `mstocirc2 eval`. Rows are aggregated per unique `(cORF_ID, Source_ORF, Peptide, Filter_Reason)` combination.
+
+### 7.1 Column list
+
+1. `cORF_ID`
+2. `Source_ORF`
+3. `Peptide`
+4. `BSJ_Spanning`
+5. `Min_Overhang`
+6. `Modifications`
+7. `Filter_Reason`
+8. `Sample_Count`
+9. `PSM_Count`
+10. `Samples`
+
+### 7.2 Per-column meanings
+
+| Column | Meaning |
+| --- | --- |
+| `cORF_ID` | Normalized search-space circRNA ORF identifier from the MS search result (such as an enzyme-cropped header). |
+| `Source_ORF` | Full-length source circRNA ORF identifier resolved from `circRNA_ORF_mapping.tsv`. |
+| `Peptide` | Uppercase amino-acid sequence of the filtered-out peptide. |
+| `BSJ_Spanning` | `yes` if the peptide crosses a BSJ position on `Source_ORF` (even if rejected due to insufficient overhang or boundary artifacts); otherwise `no`. |
+| `Min_Overhang` | Maximum observed minimum flanking overhang (in amino acids) across the two sides of the BSJ for this peptide on `Source_ORF` (`0` for non-BSJ peptides). |
+| `Modifications` | Semicolon-separated modification strings observed for this peptide in the MS input (for example `N-term(42.0106)`), or empty if unmodified. |
+| `Filter_Reason` | Specific validation failure code explaining why the peptide was filtered out. |
+| `Sample_Count` | Number of distinct MS sample IDs supporting this filtered peptide record. |
+| `PSM_Count` | Total spectral/PSM count summed across supporting samples for this filtered peptide record. |
+| `Samples` | Semicolon-separated `sample_id:count;` breakdown across supporting samples. |
+
+### 7.3 `Filter_Reason` codes
+
+| Code | Meaning |
+| --- | --- |
+| `non_bsj` | The peptide does not cross any BSJ position on the full-length source ORF (or does not map onto `Source_ORF`). |
+| `min_ov_lt_2` | The peptide crosses the BSJ (`BSJ_Spanning=yes`), but its minimum overhang on either side of the junction is `< 2` amino acids. |
+| `truncated_nterm_acetylation` | The peptide begins at an artificial N-terminal cropping boundary of a truncated search ORF (including after N-terminal methionine clipping when `clip_nTerm_M` is enabled) and carries protein N-terminal acetylation (`42.0106`, `UniMod:1`, or `Acetyl`). |
+| `invalid_cleavage_boundary` | The peptide touches an artificial N-terminal or C-terminal cropping boundary of a truncated search ORF, and that boundary is not a valid proteolytic cleavage site on the full-length `Source_ORF` under the active `.workflow` enzyme and `num_enzyme_termini` (`ntt`) rules. |
+| `missing_source_sequence` | The full-length amino-acid sequence for `Source_ORF` could not be resolved from the mapping or ORF FASTA inputs. |
+
+## 8. DEA Module Outputs
 
 Default location:
 
 - direct `dea` run: the DEA output directory
 - integrated `quant`: `<root>/dea/`
 
-### 7.1 Core quantitative tables
+### 8.1 Core quantitative tables
 
 | File or pattern | Description |
 | --- | --- |
@@ -325,7 +367,7 @@ Default location:
 | `protein_quant_imputed.tsv` | Imputed protein-level matrix generated after missing-value handling according to the selected DEA strategy preset. |
 | `dea_results.tsv` | Main differential-expression result table containing effect sizes, test statistics, P-values, adjusted P-values, and circRNA-related annotations. |
 
-### 7.2 Visualization files
+### 8.2 Visualization files
 
 | File or pattern | Description |
 | --- | --- |
@@ -335,7 +377,7 @@ Default location:
 | `enrichment_<group>_KEGG_barplot.(pdf|png)` | KEGG enrichment bar plots for the proxy-gene set associated with circRNA candidates upregulated in the specified group. |
 | `enrichment_<group>_KEGG_dotplot.(pdf|png)` | KEGG enrichment dot plots for the proxy-gene set associated with circRNA candidates upregulated in the specified group. |
 
-### 7.3 Correlation and enrichment tables
+### 8.3 Correlation and enrichment tables
 
 | File or pattern | Description |
 | --- | --- |
@@ -346,11 +388,12 @@ Default location:
 | `enrichment_<group>_go_MF.tsv` | GO molecular-function enrichment result table for the specified group. |
 | `enrichment_<group>_kegg.tsv` | KEGG enrichment result table for the specified group. |
 
-### 7.4 Metadata and conditional outputs
+### 8.4 Metadata and conditional outputs
 
 | File or pattern | Description |
 | --- | --- |
 | `run_metadata.json` | Compact run summary recording strategy, organism, contrast, filtering summary, volcano summary, enrichment summary, and total runtime. |
+| `design.txt` | Copy of the sample-to-condition design table used for the DEA run. |
 | `dea_skipped.txt` | Integrated `quant` writes this file instead of running DEA when fewer than two groups can be reconstructed from the manifest. |
 | `.mstocirc2_runtime/dea/design.from_manifest.tsv` | Hidden integrated-workflow helper file containing the DEA design table rebuilt from the FragPipe manifest. Column 2 of the manifest is used as `condition` (experiment/group); each sample name is taken from the LC-MS file stem in column 1. Column 3 (bioreplicate) is not treated as a group label. |
 | `.mstocirc2_runtime/dea/design.from_annotation.tsv` | Hidden integrated-workflow helper file containing the DEA design table rebuilt from `experiment_annotation.tsv` for DIA quant runs. |

@@ -9,7 +9,7 @@ STRIPPED_SEQ_CANDIDATES = ["Stripped.Sequence", "Sequence", "peptide_seq",
 PROTEIN_ASSIGN_CANDIDATES = ["Protein.Group", "Protein.Ids",
                               "Leading razor protein", "Proteins", "Protein IDs"]
 
-_PE_SUFFIX_RE = re.compile(r"\s*PE=\d+\s*$", re.IGNORECASE)
+_PE_SUFFIX_RE = re.compile(r"\s*(?:PE=\d+(?:\s+SV=\d+)?|SV=\d+(?:\s+PE=\d+)?)\s*$", re.IGNORECASE)
 
 
 def _first_present(df: pd.DataFrame, candidates: List[str]) -> str:

@@ -4,22 +4,26 @@ import argparse
 import logging
 from pathlib import Path
 import re
-from typing import Any
+from typing import Any, List
 
 from ..cli_ui import CLIHelpFormatter, branded_description, help_block, join_blocks
 from ..core import CLIUsageError, make_default_module_output_dir, module_file_log, require_command
 from .bsj_truncator import filter_within_circ, postprocess_orf_records
 from .circular_translator import translate_circ_orfs
+from .enzyme_rules import parse_enzyme_arg
 from .genome_extractor import extract_sequences
 from .linear_homology import filter_by_references
 from .sequence_exporter import (
     cleanup_intermediate_files,
     restore_duplicate_orfs,
-    write_final_outputs,
+    write_multi_enzyme_outputs,
+    write_orf_db_manifest,
 )
 
 log = logging.getLogger("ORF")
 DEFAULT_START_CODONS = ["ATG", "TTG", "CTG", "GTG"]
+DEFAULT_FLANK_AA_LEN = 35
+DEFAULT_MIN_CLEAVAGES = 4
 
 
 def add_orf_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser:
@@ -36,6 +40,7 @@ def add_orf_subparser(subparsers: argparse._SubParsersAction) -> argparse.Argume
             "Examples",
             [
                 "  mstocirc2 orf -cs circ.fasta -cp canonical.fasta -o out_orf",
+                "  mstocirc2 orf -cs circ.fasta -cp canonical.fasta -ez trypsin,lysc,legumain -rp proteome.fasta -o out_orf",
                 "  mstocirc2 orf -ds genome.fa -dg genome.gtf -fc find_circ.txt -cp canonical.fasta -o out_orf",
             ],
         ),
@@ -45,8 +50,8 @@ def add_orf_subparser(subparsers: argparse._SubParsersAction) -> argparse.Argume
         help="circRNA ORF prediction and BSJ-aware sequence export",
         formatter_class=CLIHelpFormatter,
         description=branded_description(
-            "Predict circRNA ORFs, apply BSJ-aware truncation and deduplication, and export the FASTA and "
-            "mapping files required by downstream search and evaluation modules.",
+            "Predict circRNA ORFs, apply enzyme-aware BSJ truncation and deduplication, and export the FASTA, "
+            "mapping, and optional search reference database files required by downstream modules.",
             "mstocirc2 orf -cp <FILE> [sequence-mode options | genome-mode options] [options]",
         ),
         epilog=epilog,
@@ -73,6 +78,18 @@ def add_orf_subparser(subparsers: argparse._SubParsersAction) -> argparse.Argume
         nargs="+",
         required=True,
         help="One or more canonical linear proteome FASTA files used for homology filtering.",
+    )
+    req.add_argument(
+        "-rp",
+        "--ref-proteome",
+        dest="ref_proteome",
+        metavar="<FILE>",
+        nargs="+",
+        default=None,
+        help=(
+            "Optional reference proteome FASTA file(s) used to build ready-to-search target-decoy "
+            "reference database(s) alongside ORF FASTA outputs. Separate from '-cp/--canonical-protein'."
+        ),
     )
     seq = parser.add_argument_group("Sequence-input mode")
     seq.add_argument(
@@ -150,8 +167,24 @@ def add_orf_subparser(subparsers: argparse._SubParsersAction) -> argparse.Argume
         dest="flank_aa_len",
         metavar="<INT>",
         type=int,
-        default=24,
-        help="Flanking amino-acid window applied during BSJ-aware truncation. Valid range: value >= 0. Default: 24.",
+        default=DEFAULT_FLANK_AA_LEN,
+        help=(
+            "Minimum flanking amino-acid window applied during enzyme-aware BSJ truncation. "
+            f"Valid range: value >= 0. Default: {DEFAULT_FLANK_AA_LEN}."
+        ),
+    )
+    opt.add_argument(
+        "-ez",
+        "--enzyme",
+        dest="enzyme",
+        metavar="<ENZYME>",
+        nargs="+",
+        default=None,
+        help=(
+            "One or more proteases (comma- or space-separated) for enzyme-aware BSJ truncation, "
+            "for example 'trypsin,lysc,legumain'. Supported: trypsin, trypsin_nop, lysc, legumain, gluc, aspn, "
+            "chymotrypsin, argc. Default: trypsin."
+        ),
     )
     opt.add_argument(
         "-sc",
@@ -216,12 +249,41 @@ def _parse_start_codon_list(raw_values: str | None) -> list[str]:
     return start_codons
 
 
+def _normalize_ref_proteome_arg(raw_value: Any) -> List[str]:
+    if raw_value is None:
+        return []
+    if isinstance(raw_value, str):
+        stripped = raw_value.strip()
+        if not stripped or stripped.lower() == "none":
+            return []
+        return [stripped]
+    paths: List[str] = []
+    for item in raw_value:
+        if item is None:
+            continue
+        stripped = str(item).strip()
+        if stripped and stripped.lower() != "none":
+            paths.append(stripped)
+    return paths
+
+
 def run_orf_prediction(args: Any) -> int:
-    """Run the ORF prediction stage."""
     use_sequence_mode = _validate_orf_inputs(args)
     if not use_sequence_mode:
         require_command("bedtools")
     start_codon_list = _parse_start_codon_list(args.start_codon)
+    try:
+        enzymes = parse_enzyme_arg(getattr(args, "enzyme", None))
+    except ValueError as exc:
+        raise CLIUsageError(str(exc)) from exc
+
+    ref_proteome_list = _normalize_ref_proteome_arg(getattr(args, "ref_proteome", None))
+    for rp_path in ref_proteome_list:
+        if not Path(rp_path).expanduser().is_file():
+            raise FileNotFoundError(f"Reference proteome FASTA not found: '{rp_path}'.")
+
+    raw_flank = getattr(args, "flank_aa_len", None)
+    flank_aa_len = DEFAULT_FLANK_AA_LEN if raw_flank is None else int(raw_flank)
     output_dir = _resolve_output_dir(args.out_circ_file)
     args.out_circ_file = str(output_dir)
     output_prefix = f"{output_dir.as_posix()}/"
@@ -236,35 +298,79 @@ def run_orf_prediction(args: Any) -> int:
         log.info("ORF stage started in %s", mode_label)
         log.info("Output directory: %s", output_dir.resolve())
         log.info("Start codons: %s", ",".join(start_codon_list))
+        log.info("Proteases: %s", ",".join(enzymes))
 
         extract_sequences(args, output_prefix)
 
         raw_records = translate_circ_orfs(
             fasta_path=f"{output_prefix}circRNA_full_length.fasta",
             min_orf_len=args.min_orf_len,
-            flank_aa_len=args.flank_aa_len,
+            flank_aa_len=flank_aa_len,
             start_codons=start_codon_list,
         )
 
-        log.info("Applying BSJ-aware truncation.")
-        stage1 = postprocess_orf_records(
-            raw_records,
-            args.flank_aa_len,
-            start_codon_list=start_codon_list,
-        )
-        log.info("BSJ-filtered ORFs: %d", len(stage1))
+        is_multi_enzyme = len(enzymes) > 1
+        primary_enzyme = "trypsin" if "trypsin" in enzymes else enzymes[0]
+        enzyme_records: dict[str, list[dict[str, Any]]] = {}
 
-        log.info("Removing intra-circRNA duplicate ORFs.")
-        stage2 = filter_within_circ(stage1)
-        log.info("Deduplicated ORFs: %d", len(stage2))
+        for ez in enzymes:
+            tag_enzyme = is_multi_enzyme or (ez != "trypsin")
+            log.info("Applying enzyme-aware BSJ truncation (%s).", ez)
+            stage1 = postprocess_orf_records(
+                raw_records,
+                flank_aa_len,
+                start_codon_list=start_codon_list,
+                enzyme_name=ez,
+                min_cleavages=DEFAULT_MIN_CLEAVAGES,
+                tag_enzyme=tag_enzyme,
+            )
+            log.info("BSJ-filtered ORFs (%s): %d", ez, len(stage1))
 
-        log.info("Filtering ORFs against linear reference proteomes.")
-        stage3 = filter_by_references(stage2, protein_ref_list)
-        log.info("Homology-filtered ORFs: %d", len(stage3))
+            log.info("Removing intra-circRNA duplicate ORFs (%s).", ez)
+            stage2 = filter_within_circ(stage1)
+            log.info("Deduplicated ORFs (%s): %d", ez, len(stage2))
 
-        final_records = restore_duplicate_orfs(stage3)
-        write_final_outputs(output_prefix, final_records)
-        cleanup_intermediate_files(output_prefix, use_sequence_mode)
+            log.info("Filtering ORFs against linear reference proteomes (%s).", ez)
+            stage3 = filter_by_references(stage2, protein_ref_list)
+            log.info("Homology-filtered ORFs (%s): %d", ez, len(stage3))
+
+            enzyme_records[ez] = restore_duplicate_orfs(stage3)
+
+        export_info = write_multi_enzyme_outputs(output_prefix, enzyme_records, primary_enzyme)
+        extra_kept = list(export_info["kept_files"])
+        reference_databases: dict[str, str] = {}
+
+        if ref_proteome_list:
+            from ..Search.fasta_assembler import assemble_database
+
+            ref_input: Any = ref_proteome_list[0] if len(ref_proteome_list) == 1 else ref_proteome_list
+            for ez in enzymes:
+                db_filename = (
+                    f"decoys-contam-database_{ez}.fasta"
+                    if is_multi_enzyme
+                    else "decoys-contam-database.fasta"
+                )
+                log.info("Building reference search database (%s): %s", ez, db_filename)
+                db_path = assemble_database(
+                    circ_orf_path=export_info["orf_fastas"][ez],
+                    linear_protein_path=ref_input,
+                    output_dir=str(output_dir),
+                    output_filename=db_filename,
+                )
+                resolved_db = Path(db_path).resolve()
+                reference_databases[ez] = str(resolved_db)
+                extra_kept.append(resolved_db.name)
+
+        manifest_data = {
+            "enzymes": export_info["enzymes"],
+            "primary_enzyme": export_info["primary_enzyme"],
+            "orf_fastas": export_info["orf_fastas"],
+            "orf_nt_fastas": export_info["orf_nt_fastas"],
+            "reference_databases": reference_databases,
+            "mapping_file": export_info["mapping_file"],
+        }
+        write_orf_db_manifest(output_prefix, manifest_data)
+        cleanup_intermediate_files(output_prefix, use_sequence_mode, extra_kept=extra_kept)
 
         log.info("ORF stage completed: %s", output_dir.resolve())
         return 0

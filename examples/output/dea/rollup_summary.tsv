@@ -1,109 +1,166 @@
 protein_id	input_peptide_count	retained_peptide_count	removed_peptides	is_circrna
-A0A0M3U1B0	6	6.0	0.0	False
-A0A1D9BZF0	3	3.0	0.0	False
-A0A7N9VSG0	3	3.0	0.0	False
-A1A5B6	3	3.0	0.0	False
-A1L3P4	5	5.0	0.0	False
-A2A432-2	23	23.0	0.0	False
-A2A5N3	22	22.0	0.0	False
-A2A8L5	2	2.0	0.0	False
-A2A8Z1	1	1.0	0.0	False
-A2A995	1	1.0	0.0	False
-A2A9R3	26	26.0	0.0	False
-A2ADA5	1	1.0	0.0	False
-A2ADY9	5	5.0	0.0	False
-A2AG50	9	9.0	0.0	False
-A2AGT5-3	9	9.0	0.0	False
-A2AI08	1	1.0	0.0	False
-A2AJI0-2	1	1.0	0.0	False
-A2AKG8	3	3.0	0.0	False
-A2AKX3-2	1	1.0	0.0	False
-A2ALU4	8	8.0	0.0	False
-A2AMZ4	1	1.0	0.0	False
-A2AN08-3	52	52.0	0.0	False
-A2AQ25-3	1	1.0	0.0	False
-A2AR02	3	3.0	0.0	False
-A2ARM1	11	11.0	0.0	False
-A2ASS6	3	3.0	0.0	False
-A2AT37	6	6.0	0.0	False
-A2ATU0	6	6.0	0.0	False
-A2AWA9	12	12.0	0.0	False
-A2BDX3	3	3.0	0.0	False
-A2BE28-2	3	3.0	0.0	False
-A2BH40	10	10.0	0.0	False
-A2RTL5	3	3.0	0.0	False
-A3KMP2	3	3.0	0.0	False
-A6H5Y3	10	10.0	0.0	False
-A6H630	3	3.0	0.0	False
-A6PWY4-2	3	3.0	0.0	False
-A8C756	3	3.0	0.0	False
-B1ARW8	3	3.0	0.0	False
-B1AVY7	3	3.0	0.0	False
-B1AY13	3	3.0	0.0	False
-B1AZA5	3	3.0	0.0	False
-B1AZP2-3	3	3.0	0.0	False
-B1B0V2	1	1.0	0.0	False
-B2RQC6	45	45.0	0.0	False
-B2RR83	4	4.0	0.0	False
-B2RRE7	2	2.0	0.0	False
-B2RWS6	1	1.0	0.0	False
-B2RXC1	3	3.0	0.0	False
-B2RXR6	2	2.0	0.0	False
-B2RXS4	4	4.0	0.0	False
-B2RY56	6	6.0	0.0	False
-B8JKV0	5	5.0	0.0	False
-B8ZXI1	2	2.0	0.0	False
-B9EJ86	3	3.0	0.0	False
-B9EKI3	1	1.0	0.0	False
-C0HKD8	2	2.0	0.0	False
-C0HKE1	4	4.0	0.0	False
-C0HKG5	3	3.0	0.0	False
-C0LLJ0-2	4	4.0	0.0	False
-C3VD30	8	8.0	0.0	False
-D3YXK2	16	16.0	0.0	False
-D3YZP9	5	5.0	0.0	False
-D3Z3I0	1	1.0	0.0	False
-D3Z6Q9	8	8.0	0.0	False
-D3Z7P3-2	2	2.0	0.0	False
-D3Z7Q2	1	1.0	0.0	False
-E9PVA8	48	48.0	0.0	False
-E9PXV9	1	1.0	0.0	False
-E9PYK3	9	9.0	0.0	False
-E9PZJ8	5	5.0	0.0	False
-E9Q137-2	3	3.0	0.0	False
-E9Q1P8	3	3.0	0.0	False
-E9Q2Z1-2	3	3.0	0.0	False
-E9Q394-2	24	24.0	0.0	False
-E9Q3G8	3	3.0	0.0	False
-E9Q3L2	2	2.0	0.0	False
-E9Q4N7	6	6.0	0.0	False
-E9Q5C9	18	18.0	0.0	False
-E9Q5G3	2	2.0	0.0	False
-E9Q5G7	8	8.0	0.0	False
-E9Q5K9-2	2	2.0	0.0	False
-E9Q649	2	2.0	0.0	False
-E9Q6J5-2	2	2.0	0.0	False
-E9Q735	7	7.0	0.0	False
-E9Q7G0	56	56.0	0.0	False
-E9Q7M2-2	1	1.0	0.0	False
-E9Q8D0	6	6.0	0.0	False
-E9Q912-2	6	6.0	0.0	False
-E9QAT4-2	11	11.0	0.0	False
-F6W8I0	1	1.0	0.0	False
-F6ZDS4	33	33.0	0.0	False
-F8VPK0	2	2.0	0.0	False
-F8VPU2	2	2.0	0.0	False
-F8VQB6	5	5.0	0.0	False
-G3X8U3	10	10.0	0.0	False
-G3X9K3	6	6.0	0.0	False
-G5E829	14	14.0	0.0	False
-G5E870	8	8.0	0.0	False
-G5E8V9-2	3	3.0	0.0	False
-L0N7N1	17	17.0	0.0	False
-L7N1X6	20	20.0	0.0	False
-mmu_Cltc_0039000-ORF3(435,582):none:25.3 PE=2	1	1.0	0.0	True
-mmu_Mdn1_0010000-ORF3(168,315):none:25.3 PE=2	2	2.0	0.0	True
-mmu_Mdn1_0088000-ORF2(148,295):none:25.2 PE=2	1	1.0	0.0	True
-mmu_Mipep_0004000-ORF45_ATG_RCT(1294,2722):none:20.3|472.1 PE=2	2	2.0	0.0	True
-mmu_Pabpc4_0001000-ORF3(394,478):none:25.3 PE=2	3	3.0	0.0	True
-mmu_Ybx2_0003000-ORF1(64,211):none:25.1 PE=2	2	2.0	0.0	True
+A0A0M3U1B0	6	6	0	False
+A0A1D9BZF0	3	3	0	False
+A0A7N9VSG0	3	3	0	False
+A1A5B6	3	3	0	False
+A1L3P4	5	5	0	False
+A2A432-2	23	23	0	False
+A2A5N3	22	22	0	False
+A2A8L5	2	2	0	False
+A2A8Z1	1	1	0	False
+A2A995	1	1	0	False
+A2A9R3	26	26	0	False
+A2ADA5	1	1	0	False
+A2ADY9	5	5	0	False
+A2AG50	9	9	0	False
+A2AGT5-3	9	9	0	False
+A2AI08	1	1	0	False
+A2AJI0-2	1	1	0	False
+A2AKG8	3	3	0	False
+A2AKX3-2	1	1	0	False
+A2ALU4	8	8	0	False
+A2AMZ4	1	1	0	False
+A2AN08-3	52	52	0	False
+A2AQ25-3	1	1	0	False
+A2AR02	3	3	0	False
+A2ARM1	11	11	0	False
+A2ASS6	3	3	0	False
+A2AT37	6	6	0	False
+A2ATU0	6	6	0	False
+A2AWA9	12	12	0	False
+A2BDX3	3	3	0	False
+A2BE28-2	3	3	0	False
+A2BH40	10	10	0	False
+A2RTL5	3	3	0	False
+A3KMP2	3	3	0	False
+A6H5Y3	10	10	0	False
+A6H630	3	3	0	False
+A6PWY4-2	3	3	0	False
+A8C756	3	3	0	False
+B1ARW8	3	3	0	False
+B1AVY7	3	3	0	False
+B1AY13	3	3	0	False
+B1AZA5	3	3	0	False
+B1AZP2-3	3	3	0	False
+B1B0V2	1	1	0	False
+B2RQC6	45	45	0	False
+B2RR83	4	4	0	False
+B2RRE7	2	2	0	False
+B2RWS6	1	1	0	False
+B2RXC1	3	3	0	False
+B2RXR6	2	2	0	False
+B2RXS4	4	4	0	False
+B2RY56	6	6	0	False
+B8JKV0	5	5	0	False
+B8ZXI1	2	2	0	False
+B9EJ86	3	3	0	False
+B9EKI3	1	1	0	False
+C0HKD8	2	2	0	False
+C0HKE1	4	4	0	False
+C0HKG5	3	3	0	False
+C0LLJ0-2	4	4	0	False
+C3VD30	8	8	0	False
+D3YXK2	16	16	0	False
+D3YZP9	5	5	0	False
+D3Z3I0	1	1	0	False
+D3Z6Q9	8	8	0	False
+D3Z7P3-2	2	2	0	False
+D3Z7Q2	1	1	0	False
+E9PVA8	48	48	0	False
+E9PXV9	1	1	0	False
+E9PYK3	9	9	0	False
+E9PZJ8	5	5	0	False
+E9Q137-2	3	3	0	False
+E9Q1P8	3	3	0	False
+E9Q2Z1-2	3	3	0	False
+E9Q394-2	24	24	0	False
+E9Q3G8	3	3	0	False
+E9Q3L2	2	2	0	False
+E9Q4N7	6	6	0	False
+E9Q5C9	18	18	0	False
+E9Q5G3	2	2	0	False
+E9Q5G7	8	8	0	False
+E9Q5K9-2	2	2	0	False
+E9Q649	2	2	0	False
+E9Q6J5-2	2	2	0	False
+E9Q735	7	7	0	False
+E9Q7G0	56	56	0	False
+E9Q7M2-2	1	1	0	False
+E9Q8D0	6	6	0	False
+E9Q912-2	6	6	0	False
+E9QAT4-2	11	11	0	False
+F6W8I0	1	1	0	False
+F6ZDS4	33	33	0	False
+F8VPK0	2	2	0	False
+F8VPU2	2	2	0	False
+F8VQB6	5	5	0	False
+G3X8U3	10	10	0	False
+G3X9K3	6	6	0	False
+G5E829	14	14	0	False
+G5E870	8	8	0	False
+G5E8V9-2	3	3	0	False
+L0N7N1	17	17	0	False
+L7N1X6	20	20	0	False
+mmu_Abhd12_0005000-ORF3(370,502):none:25.3 PE=2	1	1	0	False
+mmu_Actb_0008000-ORF2(160,307):none:25.2 PE=2	1	1	0	False
+mmu_Afdn_0108000-ORF2(429,573):none:25.2 PE=2	1	1	0	False
+mmu_Aifm1_0004000-ORF3(63,210):none:25.3 PE=2	1	1	0	False
+mmu_Alb_0046000-ORF3(180,327):none:25.3 PE=2	1	1	0	False
+mmu_Amdhd1_0001000-ORF2(532,679):none:25.2 PE=2	1	1	0	False
+mmu_Armh3_0001000-ORF3(121,214):none:25.3 PE=2	1	1	0	False
+mmu_Canx_0027000-ORF2(435,528):none:7.2 PE=2	1	1	0	False
+mmu_Ccnl1_0009000-ORF2(623,698):none:1.2 PE=2	1	1	0	False
+mmu_Cct6a_0011000-ORF2(125,215):none:25.2 PE=2	1	1	0	False
+mmu_Cdk7_0010000-ORF2(149,260):none:13.2 PE=2	1	1	0	False
+mmu_Clasp2_0032000-ORF2(161,278):none:25.2 PE=2	1	1	0	False
+mmu_Cltc_0039000-ORF3(337,639):58.3 PE=2 SV=1	2	1	1	True
+mmu_Ddx23_0002000-ORF1(332,479):none:25.1 PE=2	1	1	0	False
+mmu_Ddx52_0009000-ORF2(153,300):none:25.2 PE=2	1	1	0	False
+mmu_Dhx16_0003000-ORF3(237,384):none:25.3 PE=2	1	1	0	False
+mmu_Faf2_0001000-ORF3(12,159):none:25.3 PE=2	1	1	0	False
+mmu_Fbxw18_0002000-ORF3(96,243):none:25.3 PE=2	1	1	0	False
+mmu_Fbxw9_0004000-ORF3(54,201):none:25.3 PE=2	1	1	0	False
+mmu_Fcf1_0002000-ORF3(28,94):none:20.3 PE=2	1	1	0	False
+mmu_Gnpnat1_0003000-ORF1(207,327):none:16.1 PE=2	1	1	0	False
+mmu_Hnrnph1_0022000-ORF1(23,134):none:13.1 PE=2	1	1	0	False
+mmu_Hnrnph3_0017000-ORF1(47,194):none:25.1 PE=2	1	1	0	False
+mmu_Hspd1-ps3_0001000-ORF3(261,408):none:25.3 PE=2	1	1	0	False
+mmu_Idh3b_0004000-ORF2(193,340):none:25.2 PE=2	1	1	0	False
+mmu_Idh3b_0005000-ORF2(59,140):none:25.2 PE=2	1	1	0	False
+mmu_Ift46_0008000-ORF2(271,418):none:25.2 PE=2	1	1	0	False
+mmu_Jmjd6_0006000-ORF3(120,267):none:25.3 PE=2	1	1	0	False
+mmu_March7_0003000-ORF1(389,527):none:25.1 PE=2	1	1	0	False
+mmu_Mdh2_0004000-ORF1(83,230):none:25.1 PE=2	1	1	0	False
+mmu_Mdn1_0010000-ORF3(76,393):56.3 PE=2 SV=1	1	1	0	True
+mmu_Mdn1_0052000-ORF1(261,348):none:5.1 PE=2	1	1	0	False
+mmu_Mdn1_0064000-ORF2(203,293):none:25.2 PE=2	1	1	0	False
+mmu_Mdn1_0070000-ORF3(313,400):none:5.3 PE=2	1	1	0	False
+mmu_Mdn1_0078000-ORF3(738,885):none:25.3 PE=2	1	1	0	False
+mmu_Mdn1_0080000-ORF2(1504,1627):none:17.2 PE=2	1	1	0	False
+mmu_Mdn1_0088000-ORF2(116,328):36.2 PE=2 SV=1	1	1	0	True
+mmu_Mdn1_0090000-ORF1(307,454):none:25.1 PE=2	1	1	0	False
+mmu_Mipep_0004000-ORF1(2540,2725):57.1 PE=2 SV=1	2	2	0	True
+mmu_Mvp_0004000-ORF2(82,229):none:25.2 PE=2	1	1	0	False
+mmu_Nbas_0036000-ORF3(228,375):none:25.3 PE=2	1	1	0	False
+mmu_Ndufa9_0012000-ORF1(44,191):none:25.1 PE=2	1	1	0	False
+mmu_Ndufb2_0002000-ORF2(307,454):none:25.2 PE=2	1	1	0	False
+mmu_Nfxl1_0036000-ORF1(182,329):none:25.1 PE=2	1	1	0	False
+mmu_Nipsnap2_0014000-ORF3(35,182):none:25.3 PE=2	1	1	0	False
+mmu_Ogdhl_0003000-ORF3(75,222):none:25.3 PE=2	1	1	0	False
+mmu_Ormdl3_0002000-ORF2(277,424):none:25.2 PE=2	1	1	0	False
+mmu_Pabpc4_0001000-ORF3(828,947):37.3 PE=2 SV=1	2	1	1	True
+mmu_Pcp4l1_0003000-ORF1(439,520):none:25.1 PE=2	1	1	0	False
+mmu_Prrc1_0003000-ORF3(593,689):none:25.3 PE=2	1	1	0	False
+mmu_Psmd14_0015000-ORF3(123,270):none:25.3 PE=2	1	1	0	False
+mmu_Ptdss1_0001000-ORF2(121,268):none:25.2 PE=2	1	1	0	False
+mmu_Rasl2-9_0001000-ORF3(111,258):none:25.3 PE=2	1	1	0	False
+mmu_Samm50_0011000-ORF3(93,240):none:25.3 PE=2	1	1	0	False
+mmu_Scml2_0007000-ORF20_ATG_RCT(574,1333):none:37.3 PE=2	1	1	0	False
+mmu_Sec24c_0020000-ORF3(117,264):none:25.3 PE=2	1	1	0	False
+mmu_Serinc3_0043000-ORF3(235,346):none:13.3 PE=2	1	1	0	False
+mmu_Taf15_0047000-ORF1(233,380):none:25.1 PE=2	1	1	0	False
+mmu_Uba6_0022000-ORF2(24,84):none:18.2 PE=2	1	1	0	False
+mmu_Uchl1_0003000-ORF3(51,198):none:25.3 PE=2	1	1	0	False
+mmu_Yaf2_0005000-ORF1(323,428):none:25.1 PE=2	1	1	0	False
+mmu_Ybx2_0003000-ORF3(123,179):5.3 PE=2 SV=1	3	2	1	True
+mmu_Zfp207_0026000-ORF4_CTG(1558,2788):none:1.3 PE=2	1	1	0	False

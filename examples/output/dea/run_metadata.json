@@ -1,35 +1,44 @@
 {
   "tool": "MStoCIRC2",
-  "module": "differential_expression",
+  "module": "DEA",
   "strategy": "diann-dia",
   "organism": "mmu",
   "organism_label": "mmu (Mus musculus (house mouse))",
   "strategy_detail": {
     "expression_matrix_type": "directLFQ",
-    "normalization": "none",
     "imputation": "MinDet",
     "dea_method": "limma"
   },
+  "circrna_reference": "examples/output/eval/circ_translation_evidence.tsv",
+  "homology_filter_applied": true,
   "contrast": "groupA_vs_groupB",
   "filter_summary": {
     "input_peptide_count": 1004,
-    "peptides_removed_mrna_homology": 70,
-    "peptides_retained": 934,
-    "circrna_peptides_retained": 15
+    "peptides_removed_mrna_homology": 3,
+    "peptides_retained": 1001,
+    "circrna_peptides_retained": 12,
+    "input_protein_count": 166,
+    "proteins_retained": 165,
+    "proteins_removed_low_detection": 1
+  },
+  "detection_summary": {
+    "input_protein_count": 166,
+    "proteins_retained": 165,
+    "proteins_removed_low_detection": 1
   },
   "volcano_stats": {
-    "total_deps": 61,
-    "circrna_deps": 3
+    "total_deps": 100,
+    "circrna_deps": 4
   },
   "enrichment_summary": {
     "groupA": {
-      "upreg_circ": 2,
-      "proxy_count": 11
+      "upreg_circ": 3,
+      "proxy_count": 32
     },
     "groupB": {
       "upreg_circ": 1,
-      "proxy_count": 53
+      "proxy_count": 90
     }
   },
-  "elapsed_sec": 35.91
+  "elapsed_sec": 110.19
 }

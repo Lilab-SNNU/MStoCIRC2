@@ -15,7 +15,11 @@ from pathlib import Path
 from ..cli_ui import CLIHelpFormatter, branded_description, help_block, join_blocks
 from ..core import CLIUsageError, make_default_module_output_dir, require_command
 from ..fragpipe_workflows import default_workflow_for_command
-from .fasta_assembler import assemble_database
+from .fasta_assembler import (
+    assemble_database,
+    resolve_orf_fasta_for_workflow,
+    resolve_prebuilt_database,
+)
 from .engine_executor import run_fragpipe
 from .workflow_injector import inject_database_path
 
@@ -294,19 +298,27 @@ def add_search_subparser(subparsers: argparse._SubParsersAction) -> argparse.Arg
         description=branded_description(
             "Build a circRNA-aware FASTA database, normalize the FragPipe manifest, inject the database path "
             "into a workflow template, and launch FragPipe in native '--headless' mode.",
-            "mstocirc2 search -cp <FILE> -mf <FILE> -fb <PATH> [options]",
+            "mstocirc2 search -mf <FILE> -fb <PATH> [-co <PATH>] [-cp <FILE>] [options]",
         ),
         epilog=epilog,
     )
     p.set_defaults(runner=run_search)
-    p.add_argument("-co", "--circ-orf", dest="circ_orf", metavar="<FILE>", default=None, help="Path to the predicted circRNA ORF FASTA exported by the ORF stage.")
+    p.add_argument(
+        "-co",
+        "--circ-orf",
+        dest="circ_orf",
+        metavar="<PATH>",
+        default=None,
+        help="Path to the predicted circRNA ORF FASTA, an ORF output directory, or a prebuilt reference database FASTA.",
+    )
     p.add_argument(
         "-cp",
         "--canonical-protein",
         dest="linear_protein",
         metavar="<FILE>",
-        required=True,
-        help="Path to the canonical linear proteome FASTA used to assemble the combined search database.",
+        required=False,
+        default=None,
+        help="Path to the canonical linear proteome FASTA used to assemble the combined search database. Optional when '-co/--circ-orf' resolves to a prebuilt reference database.",
     )
     p.add_argument(
         "-wf",
@@ -377,14 +389,31 @@ def run_search(args: argparse.Namespace) -> int:
         python_bin=args.python_bin,
     )
 
-    db_fasta = assemble_database(
-        circ_orf_path=args.circ_orf or "",
-        linear_protein_path=args.linear_protein,
-        output_dir=str(out_dir),
+    workflow_template = _resolve_search_workflow(args.workflow, args.manifest)
+    prebuilt_db = resolve_prebuilt_database(
+        args.circ_orf or "",
+        workflow_path=workflow_template,
     )
+    if prebuilt_db is not None:
+        db_fasta = prebuilt_db
+        log.info("Using prebuilt reference database: %s", db_fasta)
+    else:
+        if not args.linear_protein:
+            raise CLIUsageError(
+                "Missing required '-cp/--canonical-protein': no prebuilt reference database was found for '-co/--circ-orf'."
+            )
+        effective_orf = resolve_orf_fasta_for_workflow(
+            args.circ_orf or "",
+            workflow_path=workflow_template,
+        )
+        db_fasta = assemble_database(
+            circ_orf_path=str(effective_orf) if effective_orf is not None else (args.circ_orf or ""),
+            linear_protein_path=args.linear_protein,
+            output_dir=str(out_dir),
+        )
 
     run_wf = inject_database_path(
-        workflow_template=_resolve_search_workflow(args.workflow, args.manifest),
+        workflow_template=workflow_template,
         database_fasta=str(db_fasta),
         output_dir=str(out_dir),
     )
