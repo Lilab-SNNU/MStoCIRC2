@@ -36,6 +36,10 @@ dependencies = [
     "torch>=2.3.1,<3",
 ]
 
+[project.urls]
+Homepage = "https://github.com/Lilab-SNNU/MStoCIRC2"
+Repository = "https://github.com/Lilab-SNNU/MStoCIRC2"
+
 [project.scripts]
 mstocirc2 = "mstocirc2.cli:main"
 
@@ -44,7 +48,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "mstocirc2" = [
-    "DEA/kegg_organisms.json",
+    "ORF/translationai_*.npz", "ORF/TranslationAI-NOTICE.txt", "DEA/kegg_organisms.json",
     "Search/contam.fasta",
     "Search/workflows/MStoCIRC2_DIA.workflow",
     "Search/workflows/MStoCIRC2_non_quant.workflow",

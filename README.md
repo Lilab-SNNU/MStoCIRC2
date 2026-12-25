@@ -1,36 +1,22 @@
 # MStoCIRC2
 
-`MStoCIRC2` is a command-line proteogenomics toolkit for discovering, validating, and quantifying protein-coding circular RNAs from mass-spectrometry data.
-
-## What It Does
-
-- `mstocirc2 orf`: predict circRNA ORFs, apply enzyme-aware BSJ cropping and homology filtering, export circRNA-aware FASTA/mapping/manifest files, and optionally prebuild target-decoy FragPipe search databases
-- `mstocirc2 search`: reuse matching ORF-stage prebuilt search databases or assemble a circRNA-aware target-decoy database, and launch FragPipe workflows
-- `mstocirc2 eval`: strictly validate BSJ-spanning peptides (`min_overhang >= 2`, cleavage-boundary and truncated N-terminal acetylation checks), audit filtered-out peptides, and score circRNA translation potential using IRES, m6A, and peptide-support evidence
-- `mstocirc2 dea`: perform quantitative filtering, protein roll-up, differential expression analysis (DEA), correlation analysis, and enrichment for circRNA-derived candidates
-- `mstocirc2 nonquant`: run `orf -> search -> eval` in one command
-- `mstocirc2 quant`: run `orf -> search -> eval -> dea` in one command
+`MStoCIRC2` is a command-line proteogenomics toolkit for discovering, validating, and quantifying protein-coding circular RNAs (circRNAs) from mass-spectrometry (MS) data.
 
 ## Installation
 
-### Recommended: conda environment from the repository root
+### Recommended: Conda environment
 
 ```bash
-git clone https://github.com/mikrokosmosV/MStoCIRC2.git
+git clone https://github.com/Lilab-SNNU/MStoCIRC2.git
 cd MStoCIRC2
 conda env create -f conda_env.yaml
 conda activate mstocirc2
 mstocirc2 --help
 ```
 
-This is the simplest installation path for most users. `conda_env.yaml` installs:
+`conda_env.yaml` installs Python 3.10–3.12, the Python dependencies listed in `requirements.txt`, the R runtime and Bioconductor packages used by `dea`, and core CLI tools (`bedtools`, `diamond`, `seqkit`, `jq`, `perl`, `openjdk`).
 
-- the tested Python runtime for `MStoCIRC2`
-- the core Python packages listed in `requirements.txt`
-- the R runtime used by `mstocirc2 dea`
-- core command-line tools used directly by the pipeline, including `bedtools`, `diamond`, and `openjdk`
-
-### Pip installation into an existing environment
+### Pip installation
 
 ```bash
 pip install -r requirements.txt
@@ -38,156 +24,55 @@ pip install -e .
 mstocirc2 --help
 ```
 
-Use the pip route only if you already manage your own Python environment. It installs the Python package layer only. External tools such as `bedtools`, `diamond`, FragPipe, DIA-NN, and the optional R runtime must already be available separately.
+Use pip only if you already manage external dependencies (`bedtools`, `diamond`, FragPipe, DIA-NN, and the R runtime for `dea`) separately.
 
-## Runtime Requirements
+## External Runtime Requirements
 
-- Core runtime dependencies are centralized in `conda_env.yaml`, `requirements.txt`, and the bundled DEA helper installers. Representative components include `diamond` for sequence/background filtering, `torch` for bundled `DeepCircM6A` inference, and the R package stack used by `mstocirc2 dea` for differential analysis and downstream enrichment.
-- External tools such as FragPipe, DIA workflow Python packages, and DeepCIP must be installed and managed by the user. They do not need to live in the same environment as `mstocirc2`, because the CLI can call site-specific executables, tool directories, and Python interpreters through command-line parameters.
+- **FragPipe** (`search`, `quant`, `nonquant`): Install [FragPipe](https://fragpipe.nesvilab.org/) and manually place the academic-license tools [MSFragger](https://msfragger.nesvilab.org/), [IonQuant](https://ionquant.nesvilab.org/), and [diaTracer](https://diatracer.nesvilab.org/) under `<fragpipe_root>/tools/` (or pass `-td/--tools-dir`).
+- **DIA Python packages** (DIA workflows only): The interpreter passed via `-py/--python-bin` (or `MSTOCIRC2_FRAGPIPE_PYTHON`) must provide `fragpipe-speclib`, `easypqp`, and `lxml`. It can be separate from the `mstocirc2` environment.
+- **Translation-potential predictors** (`eval`):
+  - **DeepCircM6A** (m6A scoring) and **TranslationAI** (nuclear TIS scoring in `orf`) are bundled and run via `torch`.
+  - **DeepCIP** (IRES scoring) is optional and installed externally from [DeepCIP](https://github.com/zjupgx/DeepCIP.git) (with [ViennaRNA](https://github.com/ViennaRNA/ViennaRNA) and [Seqkit](https://bioinf.shenwei.me/seqkit/download/)). Pass `-dc/--deepcip-path` and `-dp/--deepcip-python` (or `MSTOCIRC2_DEEPCIP_PATH` / `MSTOCIRC2_DEEPCIP_PYTHON`) when it uses a separate environment.
+- **R runtime** (`dea`): `R >= 4.3` with `Rscript` on `PATH` and packages `limma`, `DEqMS`, `proDA`, `pcaMethods`, `ROTS`, and `rrcovNA`.
 
-### FragPipe runtime
+## Modules and Usage
 
-`MStoCIRC2` uses [FragPipe](https://fragpipe.nesvilab.org/) for the `search`, `nonquant`, and `quant` stages.
+The pipeline provides four standalone modules (`orf`, `search`, `eval`, `dea`) and two integrated end-to-end workflows (`quant`, `nonquant`). Reference outputs for `orf`, `eval`, and `dea` are included under `examples/output/`. Run `mstocirc2 <command> -h` for all flags.
 
-Important note:
+### 1. `orf` — Circular ORF Prediction and Search Database Export
 
-- Before running FragPipe, users must manually download the academic-license tools [MSFragger](https://msfragger.nesvilab.org/), [IonQuant](https://ionquant.nesvilab.org/), and [diaTracer](https://diatracer.nesvilab.org/) and place them under the FragPipe `tools/` directory (inferred automatically from `<fragpipe_root>/tools` or supplied explicitly through `-td/--tools-dir`).
-
-### DIA-specific Python runtime
-
-For DIA workflows, the FragPipe Python selected by `-py/--python-bin`, `MSTOCIRC2_FRAGPIPE_PYTHON`, or the current `mstocirc2` interpreter must already provide:
-
-- `fragpipe-speclib`
-- `easypqp`
-- `lxml`
-
-These packages must be installed by the user in the Python environment that FragPipe will actually use. That interpreter can be different from the one used to run `mstocirc2`.
-
-### Translation-potential scoring
-
-- `DeepCIP` for IRES-related scoring
-- bundled `DeepCircM6A` inference assets, which require `torch` in the Python environment running `mstocirc2 eval`
-
-`DeepCIP` is an external dependency and must be installed by the user. If it is unavailable, the main workflow still runs, but translation-potential scoring in `circ_translation_evidence.tsv` is less complete.
-
-`MStoCIRC2` does not require DeepCIP to share the same Python environment as the main CLI. If your DeepCIP installation only works with a separate Python, pass that interpreter through `-dp/--deepcip-python` (or `MSTOCIRC2_DEEPCIP_PYTHON`) and pass the DeepCIP directory via `-dc/--deepcip-path` (or `MSTOCIRC2_DEEPCIP_PATH`).
-
-DeepCIP upstream resources:
-
-- code repository: [DeepCIP](https://github.com/zjupgx/DeepCIP.git)
-- ViennaRNA official repository: [ViennaRNA](https://github.com/ViennaRNA/ViennaRNA)
-- Seqkit download page: [Seqkit](https://bioinf.shenwei.me/seqkit/download/)
-
-For the full upstream installation guide, use the official DeepCIP repository directly.
-
-## Key Pipeline Features
-
-### Enzyme-aware BSJ ORF cropping and prebuilt databases (`orf`)
-
-- **Protease-aware BSJ cropping (`-ez/--enzyme`, `-fl/--flank-aa-len`)**: For each selected BSJ translation event, `mstocirc2 orf` extends upstream and downstream from the BSJ until at least `4` enzyme cleavage sites are crossed and at least `-fl/--flank-aa-len` amino acids (default: `35`) are covered on each side, falling back to the ORF terminus when fewer sites or residues exist.
-- **Multi-enzyme support**: `-ez/--enzyme` accepts one or more comma- or space-separated proteases (default: `trypsin`). When multiple enzymes are supplied, `MStoCIRC2` exports per-enzyme FASTA pairs (`circRNA_bsj_corf_<enzyme>.fasta` and `circRNA_bsj_corf_<enzyme>_nt.fasta`), primary-enzyme compatibility copies (`circRNA_bsj_corf.fasta` and `circRNA_bsj_corf_nt.fasta`, using `trypsin` if included or the first enzyme otherwise), a unified `circRNA_ORF_mapping.tsv`, and `orf_db_manifest.json`.
-- **Optional prebuilt FragPipe reference databases (`-rp/--ref-proteome`)**: Kept separate from `-cp/--canonical-protein` (which is used for linear-homology filtering). When `-rp/--ref-proteome` is supplied to `orf`, `nonquant`, or `quant`, `MStoCIRC2` prebuilds ready-to-search target-decoy databases (`decoys-contam-database.fasta` for single-enzyme runs, or `decoys-contam-database_<enzyme>.fasta` for multi-enzyme runs) combining circRNA ORFs, reference proteome sequences, bundled contaminants, and methionine-retaining `rev_` reverse decoys, and records them in `orf_db_manifest.json`.
-
-Supported proteases and aliases for `-ez/--enzyme`:
-
-| Canonical Name | `cut` | `nocut` | `sense` | Accepted Aliases |
-| --- | --- | --- | --- | --- |
-| `trypsin` | `KR` | `P` | `C` | `trp`, `trypsin`, `stricttrypsin`, `kr` |
-| `trypsin_nop` | `KR` | _(none)_ | `C` | `trypsin_nop`, `trypsinnop`, `trypsin_relaxed`, `trypsinrelaxed`, `trypsin/p`, `trypsin_p` |
-| `lysc` | `K` | _(none)_ | `C` | `lysc`, `lys-c`, `lys_c`, `k` |
-| `legumain` | `ND` | _(none)_ | `C` | `legumain`, `leg`, `nd` |
-| `gluc` | `ED` | _(none)_ | `C` | `gluc`, `glu-c`, `glu_c`, `v8`, `ed` |
-| `aspn` | `D` | _(none)_ | `N` | `aspn`, `asp-n`, `asp_n`, `d` |
-| `chymotrypsin` | `FYWL` | `P` | `C` | `chymo`, `chymotrypsin`, `fywl` |
-| `argc` | `R` | _(none)_ | `C` | `argc`, `arg-c`, `arg_c`, `r` |
-
-### Automatic prebuilt database reuse and UniProt header tagging (`search`, `nonquant`, `quant`)
-
-- **Prebuilt database detection**: In `mstocirc2 search`, `-co/--circ-orf` accepts a circRNA ORF FASTA file, an ORF output directory, or a prebuilt reference database FASTA. `MStoCIRC2` reads the protease definition from the active FragPipe `.workflow` file and automatically resolves the matching prebuilt database via `orf_db_manifest.json` (or `decoys-contam-database*.fasta`), skipping duplicate database assembly.
-- **Optional `-cp` in `search`**: `-cp/--canonical-protein` is optional in `mstocirc2 search` whenever `-co/--circ-orf` resolves to a prebuilt reference database. When no prebuilt database is available, `-cp/--canonical-protein` is required and `MStoCIRC2` assembles `decoys-contam-database.fasta` in the search output directory using the workflow-matched ORF FASTA.
-- **UniProt-order FASTA header tags**: Assembled target-decoy databases normalize existing `PE=` and `SV=` tokens and tag headers in UniProt order: `PE=2 SV=1` for circRNA ORFs (targets and `rev_` decoys) and `PE=1 SV=1` for canonical/reference proteins and bundled contaminants (targets and `rev_` decoys).
-
-### Strict BSJ and cleavage-boundary evaluation (`eval`)
-
-- **Modification and workflow awareness**: `mstocirc2 eval` parses peptide modifications from single-group FragPipe `peptide.tsv`, multi-group `combined_peptide.tsv`, MS-GF+, and summary tables, and discovers nearby FragPipe `.workflow` files to apply workflow protease (`cut`, `nocut`, `sense`), `num_enzyme_termini` (`ntt`), and `clip_nTerm_M` rules.
-- **Strict retention criteria**: Retained peptides in `circ_peptide.tsv` and `circ_translation_evidence.tsv` must satisfy `BSJ_Spanning=yes`, have a minimum flanking overhang of `>= 2` amino acids on both sides of the BSJ (`Min_Overhang >= 2`), lack artifactual protein N-terminal acetylation (`42.0106` / `UniMod:1` / `Acetyl`) at an artificial cropped ORF N-terminus, and respect valid proteolytic cleavage boundaries on the full-length source ORF when touching an artificial cropping boundary.
-- **Multi-enzyme mapping and filtered-out audit**: Multi-enzyme search ORFs are mapped back to their unified full-length `Source_ORF` via `circRNA_ORF_mapping.tsv`. Every rejected peptide record is logged in `circ_peptide_filtered_out.tsv` with its `BSJ_Spanning` flag, `Min_Overhang`, `Modifications`, and `Filter_Reason`.
-
-## Quick Start
-
-### End-to-end workflows
-
-Non-quantitative integrated workflow (`orf -> search -> eval`):
-
-```bash
-mstocirc2 nonquant \
-  -cs examples/input/circRNA_sequences.fasta \
-  -cp examples/input/canonical_protein.fasta \
-  -mf /path/to/manifest.fp-manifest \
-  -fb /path/to/fragpipe/bin/fragpipe \
-  -py python \
-  -o results_nonquant
-```
-
-Quantitative integrated workflow (`orf -> search -> eval -> dea`) with optional protease selection and prebuilt search database:
-
-```bash
-mstocirc2 quant \
-  -cs examples/input/circRNA_sequences.fasta \
-  -cp examples/input/canonical_protein.fasta \
-  -rp /path/to/reference_proteome.fasta \
-  -ez trypsin \
-  -mf /path/to/manifest.fp-manifest \
-  -fb /path/to/fragpipe/bin/fragpipe \
-  -py python \
-  -o results_quant
-```
-
-### Stage-by-stage examples
-
-ORF prediction with default trypsin cropping (`-fl 35`):
+- Accepts full-length circRNA FASTA (`-cs`, optional `-ci`) or genome/GFF coordinates (`-ds`, `-dg`) with `find_circ`, `CIRCexplorer`, or `CIRI` outputs.
+- Distinguishes nuclear, chloroplast, and mitochondrial origins with kingdom-specific genetic codes (`--kingdom plant|animal`), handles rolling-circle translation without artificial stop ends, and prioritizes initiation sites by annotated parent CDS start, canonical `ATG`, and non-`ATG` starts with `TranslationAI`, Kozak PWM, or Shine-Dalgarno tie-breaking.
+- Filters out linear-proteome `I=L` exact matches (`-cp`), exports BSJ-focused cORF windows with mapping and TIS tables (`circRNA_ORF_mapping.tsv`, `circRNA_all_inframe_tis.tsv`, `orf_db_manifest.json`), and optionally supports custom/multiple proteases (`-ez`) and prebuilt FragPipe target-decoy databases (`-rp`).
 
 ```bash
 mstocirc2 orf \
   -cs examples/input/circRNA_sequences.fasta \
   -cp examples/input/canonical_protein.fasta \
+  --kingdom animal \
   -o results_orf
 ```
 
-Multi-enzyme ORF prediction with prebuilt FragPipe search reference databases:
+### 2. `search` — FragPipe Database Searching
 
-```bash
-mstocirc2 orf \
-  -cs examples/input/circRNA_sequences.fasta \
-  -cp examples/input/canonical_protein.fasta \
-  -ez trypsin,lysc,legumain \
-  -rp /path/to/reference_proteome.fasta \
-  -o results_orf_multi
-```
-
-Database search assembling `decoys-contam-database.fasta` from ORF FASTA and canonical proteome:
+- Automatically reuses matching ORF-stage prebuilt databases via `orf_db_manifest.json` (`-cp` can then be omitted), or assembles `decoys-contam-database.fasta` from cORFs, canonical proteins, and bundled contaminants.
+- Applies UniProt-order FASTA tags (`PE=2 SV=1` for cORFs; `PE=1 SV=1` for canonical/contaminant entries) and generates cleavage-preserving pseudo-reverse `rev_` decoys matched to the active protease rules.
+- Normalizes four-column FragPipe manifests, selects built-in DDA or DIA workflow templates when `-wf` is omitted, and executes FragPipe natively in `--headless` mode.
 
 ```bash
 mstocirc2 search \
-  -co results_orf/circRNA_bsj_corf.fasta \
+  -co results_orf \
   -cp examples/input/canonical_protein.fasta \
   -mf /path/to/manifest.fp-manifest \
   -fb /path/to/fragpipe/bin/fragpipe \
   -o results_search
 ```
 
-Database search reusing an ORF-stage prebuilt reference database (`-cp` omitted):
+### 3. `eval` — Translation Evidence Evaluation
 
-```bash
-mstocirc2 search \
-  -co results_orf_multi \
-  -wf /path/to/custom.workflow \
-  -mf /path/to/manifest.fp-manifest \
-  -fb /path/to/fragpipe/bin/fragpipe \
-  -o results_search_prebuilt
-```
-
-Translation evidence evaluation:
+- Parses peptide tables from FragPipe (`peptide.tsv`, `combined_peptide.tsv`), MS-GF+, and summary formats while excluding `contam_`, `rev_`, `sp|`, and `tr|` entries and reading nearby `.workflow` files when present.
+- Removes canonical-proteome background peptides via `diamond blastp`, strictly validates cross-BSJ support (`BSJ_Spanning=yes`, `Min_Overhang >= 2`), crop-boundary cleavage integrity, and artificial N-terminal acetylation, and logs every rejected peptide with reason codes in `circ_peptide_filtered_out.tsv`.
+- Integrates optional `DeepCIP` IRES and bundled `DeepCircM6A` m6A predictions with peptide support to rank cORFs in `circ_translation_evidence.tsv`, and generates coverage and circular-ORF plots (`Peptide_coverage_map/`, `circRNA_ORF_map/`).
 
 ```bash
 mstocirc2 eval \
@@ -197,23 +82,56 @@ mstocirc2 eval \
   -o results_eval
 ```
 
-Downstream differential expression and enrichment analysis:
+### 4. `dea` — Differential Expression and Enrichment Analysis
+
+- Filters linear-homology peptides using `circ_translation_evidence.tsv` (`-cr`), performs low-detection filtering and peptide-to-protein roll-up (`directLFQ` or TMT abundance), and generates quantitative matrices and reports.
+- Provides acquisition-specific presets (`-st`: `diann-dia`, `fragpipe-dda`, `fragpipe-tmt`, `maxquant-dda`, `maxquant-tmt`, `spectronaut-dia`, `generic`) backed by R imputation and differential testing (`limma`, `DEqMS`, `ROTS`, `proDA`).
+- Produces volcano plots, circRNA–mRNA co-expression proxy gene lists, and GO/KEGG enrichment tables and plots for any bundled KEGG organism (`-org`, e.g. `hsa`, `mmu`, `ath`).
 
 ```bash
 mstocirc2 dea \
   -pm examples/input/peptide_matrix.tsv \
   -cr examples/output/eval/circ_translation_evidence.tsv \
   -de examples/input/design.txt \
-  -st generic \
+  -st diann-dia \
+  -org mmu \
   -o results_dea
 ```
 
-Reference example outputs for the `orf`, `eval`, and `dea` stages are provided under `examples/output/`.
+### 5. `quant` — End-to-End Quantitative Workflow
+
+- Chains `orf -> search -> eval -> dea` in one command, writing stage outputs to `orf/`, `search/`, `eval/`, and `dea/` subdirectories.
+- Automatically reconstructs the two-condition DEA design table from the FragPipe manifest or DIA `experiment_annotation.tsv`.
+
+```bash
+mstocirc2 quant \
+  -cs examples/input/circRNA_sequences.fasta \
+  -cp examples/input/canonical_protein.fasta \
+  -mf /path/to/manifest.fp-manifest \
+  -fb /path/to/fragpipe/bin/fragpipe \
+  -st diann-dia \
+  -org mmu \
+  -o results_quant
+```
+
+### 6. `nonquant` — End-to-End Identification Workflow
+
+- Chains `orf -> search -> eval` in one command for label-free discovery or mixed DDA/DIA cohorts, writing stage outputs to `orf/`, `search/`, and `eval/` subdirectories.
+- Supports optional `-rp`, `-ez`, custom `-wf`, and external `DeepCIP` arguments just like the standalone modules.
+
+```bash
+mstocirc2 nonquant \
+  -cs examples/input/circRNA_sequences.fasta \
+  -cp examples/input/canonical_protein.fasta \
+  -mf /path/to/manifest.fp-manifest \
+  -fb /path/to/fragpipe/bin/fragpipe \
+  -o results_nonquant
+```
 
 ## Documentation
 
-- [Output Reference](docs/output-reference.md): complete guide to directory layouts, output files, manifest schemas, column definitions, and filtering reason codes across all modules.
+- [Output Reference](docs/output-reference.md): directory layouts, output files, manifest fields, column definitions, and `Filter_Reason` codes for all modules.
 
 ## License
 
-This project is distributed under the MIT License.
+`MStoCIRC2` source code is licensed under the [MIT License](LICENSE). Bundled `TranslationAI` model weights are separately licensed under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/); see [TranslationAI-NOTICE.txt](src/mstocirc2/ORF/TranslationAI-NOTICE.txt) for attribution and conversion details.

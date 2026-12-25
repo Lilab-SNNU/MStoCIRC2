@@ -58,10 +58,15 @@ Default location:
 | File or pattern | Description |
 | --- | --- |
 | `circRNA_full_length.fasta` | Full-length mature circRNA nucleotide FASTA exported by the ORF stage and used as the sequence foundation for downstream translation evaluation. |
-| `circRNA_bsj_corf.fasta` | Final amino-acid FASTA of enzyme-aware BSJ-cropped circRNA ORFs (each side of the BSJ extends across at least `4` cleavage sites and `-fl/--flank-aa-len` amino acids, default `35`). In multi-enzyme runs, this file mirrors the primary enzyme (`trypsin` when present, otherwise the first enzyme listed in `-ez/--enzyme`). |
+| `circRNA_bsj_corf.fasta` | Unique amino-acid windows covering eligible BSJ-spanning peptides. For multiple enzymes the primary file mirrors trypsin when requested, otherwise the first listed enzyme. |
 | `circRNA_bsj_corf_nt.fasta` | Nucleotide-sequence counterpart of `circRNA_bsj_corf.fasta`, preserving the final ORF set in nucleotide form. |
-| `circRNA_ORF_mapping.tsv` | Unified mapping table with columns `Output_ORF`, `Source_ORF`, `Source_AA_Seq`, and `Source_NT_Seq`, linking each exported search-space ORF (across all requested proteases in multi-enzyme runs) back to its full-length source ORF. |
-| `orf_db_manifest.json` | JSON manifest indexing `enzymes`, `primary_enzyme`, `orf_fastas`, `orf_nt_fastas`, `reference_databases`, and `mapping_file` for automatic downstream resolution by `search`, `nonquant`, and `quant`. |
+| `circRNA_ORF_mapping.tsv` | Links each `Output_ORF` to its source ORFs, sequences, inclusive 1-based window coordinates, BSJ positions, phase, enzyme and primary or auxiliary role. Identical windows can have multiple sources. |
+| `circRNA_all_inframe_tis.tsv` | Candidate starts by circRNA and BSJ phase. `Model` and `Score` describe the final ranking. `TranslationAI_Raw` retains the score before fallback, or `NA` if unavailable. `Winner` identifies the selected start. |
+| `orf_db_manifest.json` | Paths to FASTA files, the TIS archive, mapping and optional prebuilt databases. The manifest records `nuclear_tis`, `decoy_method` (`cleavage_preserving_pseudo_reverse`), `max_missed_cleavages`, `min_pep_len`, `max_pep_len` and fixed `min_overhang=2`. |
+
+The ORF stage builds a peptide envelope from the first eligible peptide start to the last eligible peptide end for a BSJ. The default options are `--max-missed-cleavages 2`, `--min-pep-len 7` and `--max-pep-len 35`. The minimum length also sets the translation threshold. The maximum length caps the flanking coverage used to break initiation-site ties. Each peptide must cover at least two amino acids on each side. Internal left cuts retain at least three upstream residues to protect against artificial N termini. The window may extend to the authentic N terminus. A rolling-circle endpoint cannot terminate a peptide.
+
+For nuclear ties, tier 3 candidates are scored individually with `TranslationAI_mutATG`. A group maximum below `1e-4` triggers `Kozak_fallback`. Missing PyTorch or weights also trigger a warning and Kozak fallback. The PWM uses flanking bases only and divides the raw score by 10 for both kingdoms.
 
 ### 2.2 Multi-enzyme and optional prebuilt reference database files
 
@@ -71,7 +76,7 @@ When multiple proteases are passed to `-ez/--enzyme` (supported canonical enzyme
 | --- | --- |
 | `circRNA_bsj_corf_<enzyme>.fasta` | Multi-enzyme mode only: amino-acid FASTA of BSJ-cropped circRNA ORFs tailored to `<enzyme>` (headers tagged with `-ORF<t>_<enzyme>(...)`). |
 | `circRNA_bsj_corf_<enzyme>_nt.fasta` | Multi-enzyme mode only: nucleotide counterpart of `circRNA_bsj_corf_<enzyme>.fasta`. |
-| `decoys-contam-database.fasta` | Single-enzyme mode when `-rp/--ref-proteome` is provided: prebuilt FragPipe target-decoy search database combining circRNA ORFs (`PE=2 SV=1`), reference proteome sequences (`PE=1 SV=1`), bundled contaminants (`PE=1 SV=1`), and methionine-retaining `rev_` reverse decoys. |
+| `decoys-contam-database.fasta` | Single-enzyme mode when `-rp/--ref-proteome` is provided: prebuilt FragPipe target-decoy search database combining circRNA ORFs (`PE=2 SV=1`), reference proteome sequences (`PE=1 SV=1`), bundled contaminants (`PE=1 SV=1`), and cleavage-preserving pseudo-reverse `rev_` decoys. |
 | `decoys-contam-database_<enzyme>.fasta` | Multi-enzyme mode when `-rp/--ref-proteome` is provided: per-enzyme prebuilt FragPipe target-decoy search database with the same `ORF + reference proteome + contaminants + rev_ decoys` composition and UniProt-order `PE=2 SV=1` / `PE=1 SV=1` tags. |
 
 ### 2.3 Conditional annotation file
@@ -91,7 +96,7 @@ Default location:
 
 | File or pattern | Description |
 | --- | --- |
-| `decoys-contam-database.fasta` | Combined target-decoy FASTA assembled from circRNA ORFs (`PE=2 SV=1`), canonical proteins (`PE=1 SV=1`), bundled contaminants (`PE=1 SV=1`), and methionine-retaining `rev_` decoys. Written inside the search output directory only when no matching prebuilt reference database is reused from the ORF stage. When `-co/--circ-orf` resolves via `orf_db_manifest.json` or `decoys-contam-database*.fasta` to a workflow-matching prebuilt database, Search skips duplicate assembly and points `run.workflow` directly to the prebuilt file. |
+| `decoys-contam-database.fasta` | Combined target-decoy FASTA assembled from circRNA ORFs (`PE=2 SV=1`), canonical proteins (`PE=1 SV=1`), bundled contaminants (`PE=1 SV=1`), and cleavage-preserving pseudo-reverse `rev_` decoys. Written inside the search output directory only when no matching prebuilt reference database is reused from the ORF stage. When `-co/--circ-orf` resolves via `orf_db_manifest.json` or `decoys-contam-database*.fasta` to a workflow-matching prebuilt database, Search skips duplicate assembly and points `run.workflow` directly to the prebuilt file. |
 | `fragpipe_input.fp-manifest` | FragPipe-normalized manifest regenerated from the user manifest so that headless FragPipe receives a valid four-column input table. |
 | `run.workflow` | Workflow template copied and rewritten with the absolute database path (either the reused prebuilt database or the search-assembled `decoys-contam-database.fasta`) for the current run. |
 | `fragpipe.run.log` | Live headless FragPipe execution log capturing the launch command and streamed runtime output. |
@@ -119,7 +124,11 @@ Default location:
 
 ### 4.1 MS parsing and peptide filtering files
 
-During MS parsing, `eval` reads peptide sequences, counts, and modification strings from FragPipe `peptide.tsv` (`Assigned Modifications`, `Modified Peptide`/`Modified Sequence`), multi-group `combined_peptide.tsv` (`Assigned Modifications`, `Modified.Sequence`), MS-GF+ files, or summary tables, and discovers nearby `.workflow` files to obtain enzyme cleavage rules, `num_enzyme_termini` (`ntt`), and `clip_nTerm_M`.
+Eval reads peptide sequences, counts and modifications from FragPipe peptide tables, MS-GF+ files and summary tables. Protein IDs with the case-insensitive prefixes `contam_`, `rev_`, `sp|` or `tr|` are excluded. The separators are required, so `traes_circ_002` and `sp_circ_003` are retained for evaluation.
+
+For each input, Eval automatically discovers nearby `.workflow` files. It uses the enzyme, `num_enzyme_termini` and `clip_nTerm_M` settings only to check artificial boundaries against the full source sequence. In the absence of a workflow, inferred trypsin accepts KR cleavage with or without proline blocking. A putative clipped methionine at an internal left cut requires a genuine cleavage immediately before the peptide.
+
+All retained peptides must span the BSJ with `Min_Overhang >= 2`. Peptides wholly inside a window skip enzyme validation. Neither peptide length nor missed-cleavage limits from the ORF manifest or workflow are reapplied. These rules allow results from searches with different digestion settings to be evaluated together.
 
 | File or pattern | Description |
 | --- | --- |
@@ -206,7 +215,7 @@ Common columns:
 | `cORF_seq` | Full source amino-acid sequence of the candidate circRNA ORF from `circRNA_ORF_mapping.tsv`. |
 | `cORF_len` | Length of the full source `cORF_seq` after excluding the terminal stop marker from the amino-acid count. |
 | `cORF_map` | Sequence-length map string on the full source ORF showing BSJ positions and peptide-supported amino-acid positions. |
-| `BSJ_peptide_coverage` | Fraction of amino-acid positions in the enzyme-aware BSJ-cropped search ORF window (default at least `4` cleavage sites and `>= 35` amino acids flanking each side of the BSJ via `-fl 35`, or the merged window when multiple enzyme search ORFs map to the same source ORF) covered by at least one retained peptide. |
+| `BSJ_peptide_coverage` | Fraction of amino-acid positions covered by at least one retained peptide in the BSJ search window. When multiple search windows map to the same source ORF, coverage uses their merged span. |
 | `cORF_BSJ_position` | Internal BSJ position code copied from the ORF/mapping context; multiple BSJ sites are separated by `|`. |
 | `MS_count` | Number of distinct retained MS sample IDs or evidence-source IDs supporting this ORF. |
 | `total_peptide_count` | Total retained peptide-support count summed across all retained peptide entries after collapsing repeated sample-peptide observations. |
@@ -347,7 +356,7 @@ BSJ-spanning peptide evidence contributes the largest weight, prioritizing ORFs 
 | `non_bsj` | The peptide does not cross any BSJ position on the full-length source ORF (or does not map onto `Source_ORF`). |
 | `min_ov_lt_2` | The peptide crosses the BSJ (`BSJ_Spanning=yes`), but its minimum overhang on either side of the junction is `< 2` amino acids. |
 | `truncated_nterm_acetylation` | The peptide begins at an artificial N-terminal cropping boundary of a truncated search ORF (including after N-terminal methionine clipping when `clip_nTerm_M` is enabled) and carries protein N-terminal acetylation (`42.0106`, `UniMod:1`, or `Acetyl`). |
-| `invalid_cleavage_boundary` | The peptide touches an artificial N-terminal or C-terminal cropping boundary of a truncated search ORF, and that boundary is not a valid proteolytic cleavage site on the full-length `Source_ORF` under the active `.workflow` enzyme and `num_enzyme_termini` (`ntt`) rules. |
+| `invalid_cleavage_boundary` | A peptide touches a crop boundary and fails the source cleavage check, starts after an internal methionine without a real cleavage, or ends at the artificial limit of a rolling-circle source ORF. |
 | `missing_source_sequence` | The full-length amino-acid sequence for `Source_ORF` could not be resolved from the mapping or ORF FASTA inputs. |
 
 ## 8. DEA Module Outputs

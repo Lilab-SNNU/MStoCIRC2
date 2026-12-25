@@ -1,0 +1,6 @@
+TranslationAI model weights, rnasys/TranslationAI
+https://github.com/rnasys/TranslationAI/tree/920ff069ec8e33bfdb6b5ab1d7d496077b00d769/translationai/models
+Original files: translationAI_2000_l1.h5 through translationAI_2000_l5.h5.
+Weights licensed for non-commercial use under CC BY-NC 4.0 as specified in the upstream README.
+https://creativecommons.org/licenses/by-nc/4.0/
+Adaptation: inference tensors extracted to NumPy archives, Conv1D axes transposed. No retraining.

@@ -23,7 +23,7 @@ def build_ires_input_seq(circ_orf_id, dic_source_orf_coords, dic_circ_id_seq):
         start_1based = int(m.group(1))
         end_1based = int(m.group(2))
     start_0based, orf_length = orf_coords_to_zero_based(start_1based, end_1based)
-    circ_id = circ_orf_id.strip().split('-', 1)[0]
+    circ_id = circ_orf_id.strip().split('-ORF', 1)[0]
     full_seq = dic_circ_id_seq.get(circ_id, '')
     if not full_seq:
         return []
@@ -174,7 +174,7 @@ def batch_m6a_predict(orf_entries, file_out, deepcircm6a_path, dic_source_orf_co
                     continue
                 start_1based = int(m.group(1))
             start_0based = start_1based - 1
-            circ_id = orf_id.strip().split('-')[0]
+            circ_id = orf_id.strip().split('-ORF')[0]
             seq = dic_circ_id_seq.get(circ_id, '')
             if not seq:
                 continue

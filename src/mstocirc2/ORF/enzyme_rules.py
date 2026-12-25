@@ -5,6 +5,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 
+MIN_OVERHANG = 2
+
 ENZYME_RULES: Dict[str, Dict[str, str]] = {
     "trypsin": {"name": "trypsin", "cut": "KR", "nocut": "P", "sense": "C"},
     "trypsin_nop": {"name": "trypsin_nop", "cut": "KR", "nocut": "", "sense": "C"},
@@ -19,7 +21,7 @@ ENZYME_RULES: Dict[str, Dict[str, str]] = {
 ENZYME_ALIASES: Dict[str, str] = {
     "trp": "trypsin",
     "trypsin": "trypsin",
-    "stricttrypsin": "trypsin",
+    "stricttrypsin": "trypsin_nop",
     "kr": "trypsin",
     "trypsin_nop": "trypsin_nop",
     "trypsinnop": "trypsin_nop",
@@ -136,43 +138,83 @@ def is_cleavage_site(aa_seq: str, bond_after_0: int, rule: Dict[str, Any]) -> bo
     return left_aa in cut and (not nocut or right_aa not in nocut)
 
 
-def find_enzyme_window(
-    aa_seq: str,
-    bp_1based: int,
-    enzyme_name: str = "trypsin",
-    min_cleavages: int = 4,
-    min_flank_aa: int = 35,
-) -> Tuple[int, int]:
-    clean_seq = aa_seq[:-1] if aa_seq.endswith("*") else aa_seq
-    seq_len = len(clean_seq)
-    if seq_len == 0:
+def buffered_start(seq, bond, rule):
+    if rule["sense"] == "N":
+        if bond < 3 or any(aa in rule["cut"] for aa in seq[bond - 3 : bond]):
+            return 1
+    return max(1, bond - 2)
+
+
+def cleavage_bonds(seq, enzyme):
+    rule = get_enzyme_rule(enzyme)
+    if rule["sense"] == "N":
+        return [i for i in range(1, len(seq)) if seq[i] in rule["cut"] and seq[i-1] not in rule["nocut"]]
+    return [i for i in range(1, len(seq)) if seq[i-1] in rule["cut"] and seq[i] not in rule["nocut"]]
+
+
+def digest(seq, enzyme, true_start=True, max_length=35, missed=2, min_length=7, true_end=True):
+    cuts = cleavage_bonds(seq, enzyme)
+    if true_end:
+        cuts.append(len(seq))
+    if not cuts:
+        return
+    starts = []
+    if true_start:
+        starts.append((0, 0))
+        if seq.startswith("M") and cuts[0] > 1:
+            starts.append((0, 1))
+    starts.extend((i + 1, k) for i, k in enumerate(cuts[:-1]))
+    for i, a in starts:
+        for b in cuts[i : i + missed + 1]:
+            if b - a >= min_length and (max_length is None or b - a <= max_length):
+                yield a, b, seq[a:b]
+
+
+def spans_bsj(a, b, idx, phase, minimum=MIN_OVERHANG):
+    return min(idx - a, b - idx + int(phase != 3)) >= minimum
+
+
+def digestion_modes(enzyme):
+    name = normalize_enzyme_name(enzyme)
+    return ("trypsin", "trypsin_nop") if name == "trypsin" else (name,)
+
+
+DIGEST_OPTIONS = dict(max_missed_cleavages=2, min_pep_len=7, max_pep_len=35)
+DIGEST_DEFAULTS = dict(DIGEST_OPTIONS, min_overhang=MIN_OVERHANG)
+
+
+def add_digest_options(parser):
+    for name, default in DIGEST_OPTIONS.items():
+        parser.add_argument("--" + name.replace("_", "-"), type=int, default=default,
+                            help=f"BSJ peptide {name.replace('_', ' ')}. Default: {default}.")
+
+
+def eligible_intervals(seq, points, enzyme, max_missed_cleavages=2, min_pep_len=7, max_pep_len=35,
+                       min_overhang=MIN_OVERHANG, true_start=True, true_end=True):
+    return {
+        (a, b)
+        for mode in digestion_modes(enzyme)
+        for a, b, _ in digest(seq, mode, true_start, max_pep_len, max_missed_cleavages, min_pep_len, true_end)
+        if any(spans_bsj(a, b, i, t, min_overhang) for i, t in points)
+    }
+
+
+def envelope(seq, intervals, enzyme):
+    if not intervals:
         return (1, 0)
-    bp = max(1, min(seq_len, int(bp_1based)))
-    req_cleavages = max(1, int(min_cleavages))
-    req_flank = max(0, int(min_flank_aa))
-    rule = get_enzyme_rule(enzyme_name)
+    bond = min(a for a, b in intervals)
+    left = max(0, bond - 3)
+    rule = get_enzyme_rule(enzyme)
+    if rule["sense"] == "N":
+        while left and any(aa in rule["cut"] for aa in seq[left:left + 3]):
+            left -= 1
+    return left + 1, max(b for a, b in intervals)
 
-    left_1based = 1
-    up_cleavages = 0
-    for bond_1based in range(bp - 1, 0, -1):
-        if is_cleavage_site(clean_seq, bond_1based - 1, rule):
-            up_cleavages += 1
-            cand_l = bond_1based + 1
-            if up_cleavages >= req_cleavages and (bp - cand_l) >= req_flank:
-                left_1based = cand_l
-                break
 
-    right_1based = seq_len
-    down_cleavages = 0
-    for bond_1based in range(bp, seq_len):
-        if is_cleavage_site(clean_seq, bond_1based - 1, rule):
-            down_cleavages += 1
-            cand_r = bond_1based
-            if down_cleavages >= req_cleavages and (cand_r - bp) >= req_flank:
-                right_1based = cand_r
-                break
-
-    return (left_1based, right_1based)
+def find_enzyme_window(aa_seq, bp_1based, enzyme_name="trypsin", phase=3, **options):
+    seq = aa_seq.rstrip("*")
+    intervals = eligible_intervals(seq, [(bp_1based, phase)], enzyme_name, **options)
+    return envelope(seq, intervals, enzyme_name)
 
 
 def _infer_normalized_from_rules(enzymes: List[Dict[str, Any]]) -> Optional[str]:
@@ -319,13 +361,19 @@ def check_cleavage_boundary(
     pep_start_0: int,
     pep_end_0: int,
     rule_spec: Any,
+    true_end: bool = True,
+    require_n_cut: bool = False,
 ) -> bool:
     clean_seq = source_aa[:-1] if source_aa.endswith("*") else source_aa
     seq_len = len(clean_seq)
     if pep_start_0 < 0 or pep_end_0 > seq_len or pep_start_0 >= pep_end_0:
         return False
 
+    if not true_end and pep_end_0 == seq_len:
+        return False
     enzymes, ntt, clip_nterm_m = _normalize_rule_spec(rule_spec)
+    if require_n_cut and not any(is_cleavage_site(clean_seq, pep_start_0 - 1, enz) for enz in enzymes):
+        return False
     if ntt <= 0 or ntt >= 3:
         return True
 

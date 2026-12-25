@@ -263,7 +263,6 @@ def _run_differential_analysis_impl(
             filter_summary["input_peptide_count"],
         )
 
-    # Pre-filter counts
     seq_col_pre = _first_present(peptide_df, STRIPPED_SEQ_CANDIDATES)
     prot_col_pre = _first_present(peptide_df, PROTEIN_ASSIGN_CANDIDATES)
     pre_filter_counts = (
@@ -276,7 +275,6 @@ def _run_differential_analysis_impl(
     )
     pre_filter_counts.index.name = "protein_id"
 
-    # prot2gene
     prot2gene = {}
     gene_col = None
     for cand in ("Genes", "Gene.Names", "Gene Name", "Gene", "gene"):
@@ -293,7 +291,6 @@ def _run_differential_analysis_impl(
             if pid and gene and pid not in prot2gene and gene.lower() != "nan":
                 prot2gene[pid] = gene.split(";")[0]
 
-    # Roll-up
     log.info(
         "Roll-up: filtered rows=%d, sample columns=%d, matrix_type=%s",
         len(filtered),

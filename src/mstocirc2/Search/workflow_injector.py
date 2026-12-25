@@ -33,7 +33,6 @@ def inject_database_path(
     db_path = Path(database_fasta).resolve()
 
     if sys.platform == "win32":
-        # FragPipe .workflow files require double backslashes on Windows
         db_path_str = str(db_path).replace("\\", "\\\\")
     else:
         db_path_str = db_path.as_posix()

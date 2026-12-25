@@ -61,7 +61,8 @@ def _path_looks_like_python(value: str) -> bool:
 
 
 def _read_text_prefix(path: Path, nbytes: int = 8192) -> str:
-    with path.open("rb") as handle:
+    import gzip
+    with (gzip.open(path, "rb") if path.suffix == ".gz" else path.open("rb")) as handle:
         chunk = handle.read(nbytes)
     if not chunk:
         return ""
@@ -390,7 +391,8 @@ def preflight_cli_args(args: argparse.Namespace) -> None:
         return
 
     if command in {"orf", "nonquant", "quant"}:
-        _validate_fasta_list(getattr(args, "canonical_protein", None), "-cp/--canonical-protein")
+        if command != "orf" or getattr(args, "canonical_protein", None):
+            _validate_fasta_list(getattr(args, "canonical_protein", None), "-cp/--canonical-protein")
         _validate_optional_file(getattr(args, "circ_seq_file", None), "-cs/--circ-seq", fasta=True)
         _validate_optional_file(getattr(args, "circ_info", None), "-ci/--circ-info")
         _validate_optional_file(getattr(args, "dna_seq", None), "-ds/--dna-seq", fasta=True)
@@ -402,12 +404,6 @@ def preflight_cli_args(args: argparse.Namespace) -> None:
         _validate_start_codon(getattr(args, "start_codon", None))
         _validate_enzyme(getattr(args, "enzyme", None))
         _validate_optional_fasta_list(getattr(args, "ref_proteome", None), "-rp/--ref-proteome")
-        min_orf_len = getattr(args, "min_orf_len", None)
-        if min_orf_len is not None and int(min_orf_len) < 1:
-            raise CLIUsageError("'-ml/--min-orf-len' must be >= 1.")
-        flank_aa_len = getattr(args, "flank_aa_len", None)
-        if flank_aa_len is not None and int(flank_aa_len) < 0:
-            raise CLIUsageError("'-fl/--flank-aa-len' must be >= 0.")
 
     if command == "search":
         _validate_optional_circ_orf_input(getattr(args, "circ_orf", None), "-co/--circ-orf")

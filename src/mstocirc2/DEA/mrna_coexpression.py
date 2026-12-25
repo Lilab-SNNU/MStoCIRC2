@@ -72,7 +72,6 @@ def correlate_circrna_vs_mrna(
     for i, cid in enumerate(circ_ids):
         r_row, rank_row, p_row = R[i], rank_mat[i], P[i]
         if n >= 3:
-            # First pass: filter by |corr| threshold and raw p-value
             mask = (np.abs(r_row) >= correlation_threshold) & (p_row < p_threshold)
             idx = np.where(mask)[0]
         else:
@@ -93,7 +92,6 @@ def correlate_circrna_vs_mrna(
                                       "p_value","n_samples","rank_score"])
     df["adj_p_value"] = _bh(df["p_value"].to_numpy()) if df["p_value"].notna().any() else np.nan
     out = df[["circrna_id","mrna_id","correlation","p_value","adj_p_value","n_samples","rank_score"]]
-    # When n>=3, the filtering used p_value; if use_adj_p, re-filter by adj_p_value
     if n >= 3 and use_adj_p:
         out = out[out["adj_p_value"] < p_threshold].copy()
     return out

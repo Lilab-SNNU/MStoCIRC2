@@ -410,6 +410,7 @@ def run_search(args: argparse.Namespace) -> int:
             circ_orf_path=str(effective_orf) if effective_orf is not None else (args.circ_orf or ""),
             linear_protein_path=args.linear_protein,
             output_dir=str(out_dir),
+            workflow_path=workflow_template,
         )
 
     run_wf = inject_database_path(

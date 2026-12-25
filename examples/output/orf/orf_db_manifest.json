@@ -10,5 +10,39 @@
     "trypsin": "circRNA_bsj_corf_nt.fasta"
   },
   "reference_databases": {},
-  "mapping_file": "circRNA_ORF_mapping.tsv"
+  "mapping_file": "circRNA_ORF_mapping.tsv",
+  "all_inframe_tis": "circRNA_all_inframe_tis.tsv",
+  "kingdom": "animal",
+  "start_codons": [
+    "ATG",
+    "TTG",
+    "CTG",
+    "GTG"
+  ],
+  "max_missed_cleavages": 2,
+  "min_pep_len": 7,
+  "max_pep_len": 35,
+  "min_overhang": 2,
+  "dna_seq": "None",
+  "window_method": "peptide_envelope",
+  "decoy_method": "cleavage_preserving_pseudo_reverse",
+  "trypsin_rules": [
+    "KR/P",
+    "KR"
+  ],
+  "circ_seq": "examples/input/circRNA_sequences.fasta",
+  "circ_info": "none",
+  "dna_gff": "None",
+  "canonical_protein": [
+    "examples/input/canonical_protein.fasta"
+  ],
+  "ref_proteome": [],
+  "nuclear_tis": [
+    "Kozak_fallback",
+    "TranslationAI",
+    "TranslationAI_mutATG",
+    "not_required"
+  ],
+  "mut_atg_threshold": 0.0001,
+  "organelle_tis": "Shine-Dalgarno AGGAGG, 4-12 nt spacer"
 }

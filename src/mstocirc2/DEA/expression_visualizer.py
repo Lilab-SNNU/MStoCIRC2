@@ -54,7 +54,6 @@ def volcano_plot(
     ax.set_facecolor("#FAFAFA")
     ax.grid(True, linestyle=":", linewidth=0.5, color="#CCC", zorder=0)
 
-    # Non-sig mRNA
     ns_m = df[~df["is_sig"] & ~df["is_circrna"]]
     ax.scatter(
         ns_m["log2FC"],
@@ -67,7 +66,6 @@ def volcano_plot(
         zorder=1,
     )
 
-    # Sig mRNA
     sig_m = df[df["is_sig"] & ~df["is_circrna"]]
     for sub, color, label in [
         (sig_m[sig_m.log2FC > 0], UP_RED, f"Up in {group_a}"),
@@ -86,7 +84,6 @@ def volcano_plot(
                 label=label,
             )
 
-    # Non-sig circRNA
     ns_c = df[~df["is_sig"] & df["is_circrna"]]
     if len(ns_c):
         ax.scatter(
@@ -101,7 +98,6 @@ def volcano_plot(
             zorder=3,
         )
 
-    # Sig circRNA
     sig_c = df[df["is_sig"] & df["is_circrna"]]
     for sub, color, label in [
         (sig_c[sig_c.log2FC > 0], UP_RED, f"circRNA up {group_a}"),
@@ -121,12 +117,10 @@ def volcano_plot(
                 label=label,
             )
 
-    # Threshold lines
     ax.axvline(log2fc_threshold, color="#666", ls="--", lw=0.9, zorder=0.5)
     ax.axvline(-log2fc_threshold, color="#666", ls="--", lw=0.9, zorder=0.5)
     ax.axhline(-np.log10(fdr_threshold), color="#666", ls="--", lw=0.9, zorder=0.5)
 
-    # Labels for top circRNAs (improved: use adjustText with force parameters)
     circ_sig = df[df["is_sig"] & df["is_circrna"]].sort_values(p_col)
     if len(circ_sig):
         to_label = circ_sig.head(top_label)
@@ -148,15 +142,13 @@ def volcano_plot(
                         arrowprops=dict(arrowstyle="-", color="#555", lw=0.5),
                     )
                 except Exception:
-                    pass  # If adjustText fails for any reason, labels stay in place
+                    pass
 
-    # Axis limits
     xpad = max(0.5, 0.08 * (df["log2FC"].max() - df["log2FC"].min()))
     ax.set_xlim(df["log2FC"].min() - xpad, df["log2FC"].max() + xpad)
     ymax = max(df["-log10p"].max() * 1.08, -np.log10(fdr_threshold) * 1.5)
     ax.set_ylim(-0.02 * ymax, ymax)
 
-    # Labels
     p_display = "adj. P-value" if p_col == "adj.P.Val" else "P-value"
     ax.set_xlabel(r"$\log_2$ Fold Change", fontsize=12)
     ax.set_ylabel(f"$-\\log_{{10}}$ ({p_display})", fontsize=12)
@@ -166,7 +158,6 @@ def volcano_plot(
         pad=10,
     )
 
-    # Corner annotation
     ax.text(
         0.985,
         0.985,

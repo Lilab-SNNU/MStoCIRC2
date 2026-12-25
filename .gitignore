@@ -194,17 +194,10 @@ cython_debug/
 # *.raw
 
 # MStoCIRC2 run outputs
-MScirctl1_*/
-MScirctl2_*/
 fragpipe_out/
 results_orf/
 results_eval/
 results_dea/
-examples/smoke_run/
-examples/smoke_run_manual/
-examples/integrated_run/
-eval_example_full.log
-smoke_script_full.log
 tmp_*
 MStoCIRC2_*/
 results_search/
@@ -214,3 +207,4 @@ results_quant/
 log_*.txt
 .ruff_cache/
 Thumbs.db
+*.dmnd

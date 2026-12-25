@@ -18,7 +18,7 @@ def clean_peptide_sequence(pep: str) -> str:
     pep = re.sub(r'[^A-Z]', '', pep)
     return pep
 
-_EXCLUDED_PROTEIN_PREFIXES = ("contam", "rev", "sp", "tr")
+_EXCLUDED_PROTEIN_PREFIXES = ("contam_", "rev_", "sp|", "tr|")
 
 
 def is_excluded_protein(protein_id: str) -> bool:

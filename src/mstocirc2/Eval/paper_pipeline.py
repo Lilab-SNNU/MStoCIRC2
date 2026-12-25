@@ -18,8 +18,8 @@ from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.lines import Line2D
 
 from ..core import MStoCIRC2Error
-from ..ORF.bsj_truncator import extract_gene_from_orf_header, is_meaningful_gene
-from ..ORF.enzyme_rules import parse_workflow_enzyme
+from ..ORF.bsj_truncator import extract_gene_from_orf_header, is_meaningful_gene, is_rct_source
+from ..ORF.enzyme_rules import parse_workflow_enzyme, get_enzyme_rule
 from .evidence_scorer import (
     build_source_bsj_location,
     compute_output_orf_window,
@@ -73,26 +73,45 @@ def normalize_orf_header(header: str) -> str:
     return match.group(1) if match else header
 
 
-def load_mapping_context(circ_mapping: str | None) -> tuple[dict[str, str], dict[str, str], dict[str, tuple[int, int]]]:
-    dic_output_to_source: dict[str, str] = {}
-    dic_source_aa: dict[str, str] = {}
-    dic_source_orf_coords: dict[str, tuple[int, int]] = {}
+class SourceMapping(dict):
+    def __init__(self):
+        super().__init__()
+        self.windows = {}
+        self.genes = {}
+
+
+def load_mapping_context(circ_mapping):
+    mapping = SourceMapping()
+    sequences = {}
+    coords = {}
     if circ_mapping and Path(circ_mapping).exists():
-        with Path(circ_mapping).open("r", encoding="utf-8", errors="ignore") as handle:
-            handle.readline()
+        with Path(circ_mapping).open(encoding="utf-8-sig") as handle:
+            header = handle.readline().rstrip("\r\n").split("\t")
+            columns = {name: i for i, name in enumerate(header)}
             for line in handle:
-                cols = line.rstrip("\n").split("\t")
+                cols = line.rstrip("\r\n").split("\t")
                 if len(cols) < 2:
                     continue
-                dic_output_to_source[cols[0]] = cols[1]
+                out, src = cols[:2]
+                sources = mapping.setdefault(out, [])
+                if src not in sources:
+                    sources.append(src)
                 if len(cols) >= 3:
-                    dic_source_aa[cols[1]] = cols[2]
-                match = re.search(r"\((-?\d+),(-?\d+)\)", cols[1])
+                    if src in sequences and sequences[src] != cols[2]:
+                        raise MStoCIRC2Error(f"Conflicting source sequences for {src}")
+                    sequences[src] = cols[2]
+                match = re.search(r"\((-?\d+),(-?\d+)\)", src)
                 if match:
-                    coords = (int(match.group(1)), int(match.group(2)))
-                    dic_source_orf_coords[cols[0]] = coords
-                    dic_source_orf_coords[cols[1]] = coords
-    return dic_output_to_source, dic_source_aa, dic_source_orf_coords
+                    coords[src] = tuple(map(int, match.groups()))
+                if "Genes" in columns and len(cols) > columns["Genes"]:
+                    mapping.genes[src] = cols[columns["Genes"]]
+                if "Window_Start_1based" in columns and cols[columns["Window_Start_1based"]]:
+                    left = int(cols[columns["Window_Start_1based"]]) - 1
+                    right = int(cols[columns["Window_End_1based"]])
+                    if not 0 <= left < right <= len(sequences[src].rstrip("*")):
+                        raise MStoCIRC2Error(f"Invalid source window for {out} and {src}")
+                    mapping.windows.setdefault((out, src), set()).add((left, right))
+    return mapping, sequences, coords
 
 
 def build_identity_mapping_from_orf(
@@ -138,7 +157,7 @@ def read_circ_sequences(circ_seq: str) -> dict[str, str]:
             if not line:
                 continue
             if line.startswith(">"):
-                current_name = line[1:].split(":")[0]
+                current_name = line[1:].split()[0].split(":")[0]
                 dic_circ_id_seq[current_name] = []
             elif current_name is not None:
                 dic_circ_id_seq[current_name].append(line)
@@ -159,13 +178,11 @@ def circ_forward_reverse(circ_info_omit_file: str | None) -> dict[str, str]:
 
 def map_to_source_orfs(
     dic_id_peptide: dict[str, str],
-    dic_output_to_source: dict[str, str],
+    dic_output_to_source: dict[str, str | list[str]],
 ) -> tuple[dict[str, str], dict[str, list[str]]]:
     dic_source_peptide_counts: dict[str, dict[tuple[str, str], int]] = {}
     dic_source_search_orfs: dict[str, list[str]] = {}
-    for output_orf_id, pep_string in dic_id_peptide.items():
-        normalized_output_orf_id = normalize_orf_header(output_orf_id)
-        source_header = dic_output_to_source.get(normalized_output_orf_id, normalized_output_orf_id)
+    for output_orf_id, _, source_header, pep_string in source_entries(dic_id_peptide, dic_output_to_source):
         dic_source_search_orfs.setdefault(source_header, []).append(output_orf_id)
         source_counts = dic_source_peptide_counts.setdefault(source_header, {})
         for raw_entry in pep_string.strip(";").split(";"):
@@ -231,21 +248,19 @@ def load_orf_fallback_sequences(circ_orf: str) -> dict[str, str]:
     return dic_orf_seqs_fallback
 
 
-def _resolve_output_source_header(output_orf_id: str, dic_output_to_source: dict[str, str]) -> tuple[str, str]:
-    token = output_orf_id.strip().split()[0] if output_orf_id.strip() else output_orf_id
-    normalized = normalize_orf_header(token)
-    if output_orf_id in dic_output_to_source:
-        return normalized, dic_output_to_source[output_orf_id]
-    if token in dic_output_to_source:
-        return normalized, dic_output_to_source[token]
-    if normalized in dic_output_to_source:
-        return normalized, dic_output_to_source[normalized]
-    return normalized, normalized
+def source_entries(entries, mapping):
+    for original, peptides in entries.items():
+        token = original.strip().split()[0]
+        normalized = normalize_orf_header(token)
+        key = next((k for k in (original, token, normalized) if k in mapping), normalized)
+        sources = mapping.get(key, key)
+        for src in [sources] if isinstance(sources, str) else sources:
+            yield original, key, src, peptides
 
 
 def filter_and_map_peptides_to_source_orfs(
     dic_id_peptide: dict[str, str],
-    dic_output_to_source: dict[str, str],
+    dic_output_to_source: dict[str, str | list[str]],
     dic_source_aa: dict[str, str],
     dic_circ_orf_bsj_location: dict[str, str],
     dic_orf_seqs_fallback: dict[str, str],
@@ -268,23 +283,24 @@ def filter_and_map_peptides_to_source_orfs(
     dic_source_windows: dict[str, tuple[int, int]] = {}
     filtered_agg: dict[tuple[str, str, str, str], dict[str, Any]] = {}
 
-    for output_orf_id, pep_string in dic_id_peptide.items():
-        normalized_output_orf_id, source_header = _resolve_output_source_header(output_orf_id, dic_output_to_source)
+    for output_orf_id, normalized_output_orf_id, source_header, pep_string in source_entries(
+        dic_id_peptide, dic_output_to_source
+    ):
         full_seq = resolve_full_orf_sequence(source_header, dic_source_aa)
-        bsj_location_str = (
-            dic_circ_orf_bsj_location.get(source_header)
-            or dic_circ_orf_bsj_location.get(source_header.split("(")[0], "0")
+        bsj_location_str = dic_circ_orf_bsj_location.get(source_header) or dic_circ_orf_bsj_location.get(
+            source_header.split("(")[0], "0"
         )
         bsj_list = parse_bsj_location(bsj_location_str)
-        out_seq = (
-            dic_orf_seqs_fallback.get(normalized_output_orf_id, "")
-            or dic_orf_seqs_fallback.get(output_orf_id, "")
+        out_seq = dic_orf_seqs_fallback.get(normalized_output_orf_id, "") or dic_orf_seqs_fallback.get(
+            output_orf_id, ""
         )
-        output_window = (
-            compute_output_orf_window(normalized_output_orf_id, source_header, full_seq, out_seq)
-            if full_seq
-            else (0, 0)
-        )
+        windows = getattr(dic_output_to_source, "windows", {}).get((normalized_output_orf_id, source_header))
+        if windows:
+            windows = sorted(windows)
+            if out_seq and any(full_seq[l:r] != out_seq.rstrip("*") for l, r in windows):
+                raise MStoCIRC2Error(f"Sequence mismatch for {normalized_output_orf_id} and {source_header}")
+        else:
+            windows = [compute_output_orf_window(normalized_output_orf_id, source_header, full_seq, out_seq)]
 
         entry_counts: dict[tuple[str, str], int] = {}
         for raw_entry in pep_string.strip(";").split(";"):
@@ -313,6 +329,8 @@ def filter_and_map_peptides_to_source_orfs(
             wf_path = file_workflows.get(ms_id)
             wf_rule = parsed_workflows.get(wf_path) if wf_path else None
             rule_spec = resolve_cleavage_rule_spec(normalized_output_orf_id, wf_rule)
+            if not wf_rule and rule_spec.get("name") == "trypsin":
+                rule_spec = {"alternatives": [rule_spec, get_enzyme_rule("trypsin_nop")]}
 
             if not full_seq:
                 passed = False
@@ -320,25 +338,32 @@ def filter_and_map_peptides_to_source_orfs(
                 is_bsj_any = False
                 best_ov = 0
             else:
-                passed, reason, is_bsj_any, best_ov = evaluate_peptide_on_orf(
-                    peptide=peptide,
-                    source_aa_seq=full_seq,
-                    bsj_list=bsj_list,
-                    output_window=output_window,
-                    mod_values=mods,
-                    rule_spec=rule_spec,
-                    min_overhang=min_overhang,
+                decisions = [
+                    (
+                        evaluate_peptide_on_orf(
+                            peptide, full_seq, bsj_list, window, mods, rule_spec, min_overhang,
+                            true_end=not is_rct_source(source_header),
+                        ),
+                        window,
+                    )
+                    for window in windows
+                ]
+                (passed, reason, is_bsj_any, best_ov), output_window = max(
+                    decisions, key=lambda item: (item[0][0], item[0][3])
                 )
 
             if passed:
                 source_counts = dic_source_peptide_counts.setdefault(source_header, {})
                 source_counts[(ms_id, peptide)] = source_counts.get((ms_id, peptide), 0) + count
                 search_list = dic_source_search_orfs.setdefault(source_header, [])
-                if output_orf_id not in search_list:
-                    search_list.append(output_orf_id)
+                if normalized_output_orf_id not in search_list:
+                    search_list.append(normalized_output_orf_id)
                 if source_header in dic_source_windows:
                     prev_l, prev_r = dic_source_windows[source_header]
-                    dic_source_windows[source_header] = (min(prev_l, output_window[0]), max(prev_r, output_window[1]))
+                    dic_source_windows[source_header] = (
+                        min(prev_l, output_window[0]),
+                        max(prev_r, output_window[1]),
+                    )
                 else:
                     dic_source_windows[source_header] = output_window
             else:
@@ -441,7 +466,7 @@ def compute_peptide_coverage_on_corf(corf: str, peptide_entries_str: str) -> flo
 
 def _matches_known_orf(source_header: str, known_orf_ids: set[str]) -> bool:
     normalized_header = normalize_orf_header(source_header)
-    if normalized_header in known_orf_ids:
+    if source_header in known_orf_ids or normalized_header in known_orf_ids:
         return True
     base_header = normalized_header.split("(")[0] if "(" in normalized_header else normalized_header
     return base_header in known_orf_ids
@@ -485,9 +510,8 @@ def circ_orf_tsv_peptide_map(
     corf_clean_il = corf_clean.replace("I", "L")
     corf_s = len(corf_clean)
     coverage_map = ["x"] * corf_s
-    bsj_location_str = (
-        dic_circ_orf_bsj_location.get(circ_orf_id)
-        or dic_circ_orf_bsj_location.get(circ_orf_id.split("(")[0], "0")
+    bsj_location_str = dic_circ_orf_bsj_location.get(circ_orf_id) or dic_circ_orf_bsj_location.get(
+        circ_orf_id.split("(")[0], "0"
     )
     bsj_list = parse_bsj_location(bsj_location_str)
     entries = [x.strip().split("###") for x in mgf_pep_score_assemble.strip(";").split(";") if x.strip()]
@@ -540,7 +564,7 @@ def circ_orf_tsv_peptide_map(
     unique_peptide_seqs_list = []
     all_unique_peps = set(dic_pro_sore.keys())
     unique_peptide_count = len(all_unique_peps)
-    for peptide in all_unique_peps:
+    for peptide in sorted(all_unique_peps):
         total_count = sum(dic_pro_sore[peptide].values())
         ms_hit_count = len(dic_pro_ms_counts.get(peptide, set()))
         avg_score = (total_count / ms_hit_count) if ms_hit_count > 0 else 0.0
@@ -591,15 +615,12 @@ def circ_orf_tsv_peptide_map(
         total_count = sum(dic_pro_sore[peptide].values())
         ms_hit_count = len(dic_pro_ms_counts.get(peptide, set()))
         ms_evidence = ";".join(
-            f"{mgf_id}:{dic_pro_sore[peptide][mgf_id]}"
-            for mgf_id in sorted(dic_pro_sore[peptide].keys())
+            f"{mgf_id}:{dic_pro_sore[peptide][mgf_id]}" for mgf_id in sorted(dic_pro_sore[peptide].keys())
         )
         if ms_evidence:
             ms_evidence += ";"
         bsj_spanning = "yes" if peptide in stats_cross["unique_pep"] else "no"
-        peptide_rows.append(
-            (peptide.upper(), circ_orf_id, ms_hit_count, total_count, ms_evidence, bsj_spanning)
-        )
+        peptide_rows.append((peptide.upper(), circ_orf_id, ms_hit_count, total_count, ms_evidence, bsj_spanning))
     return (
         pro_number_score,
         merged_peptide_bsj_multiple,
@@ -628,9 +649,7 @@ def write_circ_peptide_tsv(peptide_rows: list[tuple[str, str, int, int, str, str
     with Path(file_path_out).open("w", encoding="utf-8") as handle:
         handle.write(header + "\n")
         for peptide, orf_id, ms_count, spectral_count, ms_evidence, bsj_spanning in peptide_rows:
-            handle.write(
-                f"{peptide}\t{orf_id}\t{ms_count}\t{spectral_count}\t{ms_evidence}\t{bsj_spanning}\n"
-            )
+            handle.write(f"{peptide}\t{orf_id}\t{ms_count}\t{spectral_count}\t{ms_evidence}\t{bsj_spanning}\n")
 
 
 def write_filtered_peptides_tsv(
@@ -690,6 +709,7 @@ def calculate_and_write_scores(
     n_p_max = max(non_pep_vals) if non_pep_vals else 0
     n_u_max = max(non_uni_vals) if non_uni_vals else 0
     n_m_max = max(non_ms_vals) if non_ms_vals else 0
+
     def get_nonzero_percentile(values: list[int], q: int = 10, default: float = 1.0) -> float:
         nonzero = [v for v in values if v > 0]
         if not nonzero:
@@ -779,7 +799,11 @@ def process_orf(
     data = precomputed.get(circ_orf_id)
     if not data:
         return None
-    ires_data = {"p1": 0.0, "p2": 0.0, "p3": 0.0} if not run_ires else dic_ires_results.get(circ_orf_id.split()[0], {"p1": 0.0, "p2": 0.0, "p3": 0.0})
+    ires_data = (
+        {"p1": 0.0, "p2": 0.0, "p3": 0.0}
+        if not run_ires
+        else dic_ires_results.get(circ_orf_id.split()[0], {"p1": 0.0, "p2": 0.0, "p3": 0.0})
+    )
     p1 = ires_data.get("p1", 0.0)
     p2 = ires_data.get("p2", 0.0)
     p3 = ires_data.get("p3", 0.0)
@@ -791,10 +815,7 @@ def process_orf(
     orf_len = len(circ_orf_seq.strip("*"))
     cross_unique_pep = int((data["detailed_stats"].get("cross") or {}).get("unique_pep", 0))
     bsj_peptide_support = "True" if cross_unique_pep > 0 else "False"
-    ires_str = "\t".join(
-        f"{value:.4f}" if value >= 0 else "na"
-        for value in (p1, p2, p3)
-    )
+    ires_str = "\t".join(f"{value:.4f}" if value >= 0 else "na" for value in (p1, p2, p3))
     row_parts = [
         circ_orf_id,
         data["search_orf_ids"],
@@ -1043,13 +1064,31 @@ def draw_msgf_second(file_input: str, excellent_count: int, file_out: str, dic_i
         font_size = max(4, min(10, 300 / column_num))
         for aa in range(len(corf_seq_clean)):
             if aa < len(x) and aa < len(y):
-                ax.text(x[aa], y[aa], corf_seq_clean[aa], fontsize=font_size, color="red", ha="center", va="center", zorder=10)
+                ax.text(
+                    x[aa],
+                    y[aa],
+                    corf_seq_clean[aa],
+                    fontsize=font_size,
+                    color="red",
+                    ha="center",
+                    va="center",
+                    zorder=10,
+                )
         try:
             for pos_str in parts[idx_bsj_pos].split("|"):
                 try:
                     pos = int(float(pos_str))
                     if pos < len(x) and pos < len(y):
-                        ax.text(x[pos] - 0.5, y[pos], "|", fontsize=600 / column_num, color="black", ha="center", va="center", zorder=11)
+                        ax.text(
+                            x[pos] - 0.5,
+                            y[pos],
+                            "|",
+                            fontsize=600 / column_num,
+                            color="black",
+                            ha="center",
+                            va="center",
+                            zorder=11,
+                        )
                 except Exception:
                     continue
         except Exception:
@@ -1087,7 +1126,9 @@ def draw_msgf_second(file_input: str, excellent_count: int, file_out: str, dic_i
                 lc = LineCollection(segments, linewidths=line_widths, cmap=cmap, norm=norm, alpha=0.9, zorder=4)
                 lc.set_array(np.array(line_colors))
                 ax.add_collection(lc)
-            sc = ax.scatter(plot_x, plot_y, s=plot_s, marker="o", c=plot_c_clipped, norm=norm, cmap=cmap, alpha=0.9, zorder=5)
+            sc = ax.scatter(
+                plot_x, plot_y, s=plot_s, marker="o", c=plot_c_clipped, norm=norm, cmap=cmap, alpha=0.9, zorder=5
+            )
             cax = fig.add_axes([0.82, 0.45, 0.02, 0.3])
             cbar = plt.colorbar(sc, cax=cax)
             cbar.set_label("Coverage Peptide Count", fontsize=10)
@@ -1101,10 +1142,27 @@ def draw_msgf_second(file_input: str, excellent_count: int, file_out: str, dic_i
                     continue
                 size = base_s + t * (max_s - base_s)
                 legend_elements.append(
-                    plt.scatter([], [], s=size, facecolors="none", edgecolors="#035166", alpha=0.9, marker="o", label=f"{val}")
+                    plt.scatter(
+                        [],
+                        [],
+                        s=size,
+                        facecolors="none",
+                        edgecolors="#035166",
+                        alpha=0.9,
+                        marker="o",
+                        label=f"{val}",
+                    )
                 )
             if legend_elements:
-                ax.legend(handles=legend_elements, title="Coverage Peptide-MS Count", bbox_to_anchor=(0.95, 0.08), loc="lower left", borderaxespad=0.0, labelspacing=1.5, frameon=False)
+                ax.legend(
+                    handles=legend_elements,
+                    title="Coverage Peptide-MS Count",
+                    bbox_to_anchor=(0.95, 0.08),
+                    loc="lower left",
+                    borderaxespad=0.0,
+                    labelspacing=1.5,
+                    frameon=False,
+                )
 
         ax.set_xlim(xmin=-1, xmax=column_num + 1)
         y_max = 2 if corf_list_int <= 20 else corf_list_int * 0.1
@@ -1112,7 +1170,12 @@ def draw_msgf_second(file_input: str, excellent_count: int, file_out: str, dic_i
         ax.text(1, -y_max / 2, f"cORF:{corf_id}", fontsize=12)
         if idx_circ_gene is not None:
             ax.text(1, -y_max, f"Gene_name:{circ_gene}", fontsize=12)
-        ax.text(1, -y_max / (0.66 if idx_circ_gene is not None else 1), f"Sequence cover:{float_circ_seq_coverage:.2f}%", fontsize=12)
+        ax.text(
+            1,
+            -y_max / (0.66 if idx_circ_gene is not None else 1),
+            f"Sequence cover:{float_circ_seq_coverage:.2f}%",
+            fontsize=12,
+        )
         ax.axis("off")
         match = re.search(r"(.*-ORF\d+)_", corf_id)
         save_name = match.group(1) + "_coverage" if match else corf_id.replace("|", "_").replace(":", "_")
@@ -1123,7 +1186,7 @@ def draw_msgf_second(file_input: str, excellent_count: int, file_out: str, dic_i
 def draw_circ_corf(
     file_out: str,
     circ_predict_path: str,
-    dic_output_to_source: dict[str, str],
+    dic_output_to_source: dict[str, str | list[str]],
     dic_circ_id_seq: dict[str, str],
 ) -> None:
     if not Path(circ_predict_path).exists():
@@ -1156,9 +1219,22 @@ def draw_circ_corf(
         circ_corf_seq = parts[idx_corf_seq]
         circ_corf_seq_x = parts[idx_corf_map]
         value = f"{circ_gene}###{circ_corf_seq}###{circ_corf_seq_x}###{full_orf_id}"
-        base_key = full_orf_id.split("-")[0]
+        base_key = full_orf_id.split("-ORF")[0]
         keys_to_try = [base_key]
-        for prefix in ["P_base_", "P_self_", "F_base_", "F_self_", "F_exon_", "R_base_", "R_self_", "R_exon_", "F_noexonic_", "R_noexonic_", "F_unknown_", "R_unknown_"]:
+        for prefix in [
+            "P_base_",
+            "P_self_",
+            "F_base_",
+            "F_self_",
+            "F_exon_",
+            "R_base_",
+            "R_self_",
+            "R_exon_",
+            "F_noexonic_",
+            "R_noexonic_",
+            "F_unknown_",
+            "R_unknown_",
+        ]:
             if base_key.startswith(prefix):
                 keys_to_try.append(base_key[len(prefix) :])
                 break
@@ -1167,11 +1243,7 @@ def draw_circ_corf(
             if value not in temp_request_map[key]:
                 temp_request_map[key].append(value)
 
-    dic_circ_corf_txt = {
-        key: ";".join(value)
-        for key, value in temp_request_map.items()
-        if key in dic_circ_id_seq
-    }
+    dic_circ_corf_txt = {key: ";".join(value) for key, value in temp_request_map.items() if key in dic_circ_id_seq}
     circ_map_dir = Path(file_out) / "circRNA_ORF_map"
     circ_map_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1200,7 +1272,17 @@ def draw_circ_corf(
             y_in = (radius - 0.2) * np.sin(angle)
             ax.plot([x_out, x_in], [y_out, y_in], color="black", linewidth=1.5)
             text_r = radius - 0.6
-            ax.text(text_r * np.cos(angle), text_r * np.sin(angle), f"{bp_val}bp", ha="center", va="center", fontsize=6, fontweight="bold", family="sans-serif", rotation=0)
+            ax.text(
+                text_r * np.cos(angle),
+                text_r * np.sin(angle),
+                f"{bp_val}bp",
+                ha="center",
+                va="center",
+                fontsize=6,
+                fontweight="bold",
+                family="sans-serif",
+                rotation=0,
+            )
 
         gene_name_display = "NA"
         has_gene = False
@@ -1212,7 +1294,7 @@ def draw_circ_corf(
             if c_gene not in ["NA", "nan", "None", "", "unknown"]:
                 gene_name_display = c_gene
                 has_gene = True
-            source_orf_id = dic_output_to_source.get(c_full_id, c_full_id)
+            source_orf_id = c_full_id
             match = re.search(r"\((-?\d+),(-?\d+)\)", source_orf_id)
             if not match or circ_seq_len == 0:
                 continue
@@ -1263,7 +1345,9 @@ def draw_circ_corf(
             ax.text(0, 0, circ_rna_key, ha="center", va="center", fontsize=14, fontweight="bold", color="black")
         else:
             ax.text(0, 0.5, circ_rna_key, ha="center", va="center", fontsize=14, fontweight="bold", color="black")
-            ax.text(0, -0.5, gene_name_display, ha="center", va="center", fontsize=14, style="italic", color="black")
+            ax.text(
+                0, -0.5, gene_name_display, ha="center", va="center", fontsize=14, style="italic", color="black"
+            )
 
         legend_elements = [
             Line2D([0], [0], color="black", lw=4.5, label="circRNA"),
@@ -1271,7 +1355,9 @@ def draw_circ_corf(
             Line2D([0], [0], color="#13bbe9", lw=6, label="ORF(peptide)"),
         ]
         font_prop = fm.FontProperties(family=_PLOT_FONT_FAMILY, size=10)
-        ax.legend(handles=legend_elements, loc="lower right", bbox_to_anchor=(1.0, 0.0), frameon=False, prop=font_prop)
+        ax.legend(
+            handles=legend_elements, loc="lower right", bbox_to_anchor=(1.0, 0.0), frameon=False, prop=font_prop
+        )
         save_name = circ_rna_key.replace("|", "_").replace(":", "_")
         plt.savefig(circ_map_dir / f"{save_name}_circ.pdf", bbox_inches="tight")
         plt.close()
@@ -1330,7 +1416,9 @@ def run_translation_validation(
                     if len(parts) >= 2:
                         all_peptides_set.add(parts[1])
             if all_peptides_set:
-                blacklisted_peptides = batch_diamond_alignment_filter(list(all_peptides_set), file_input_protein, str(output_dir))
+                blacklisted_peptides = batch_diamond_alignment_filter(
+                    list(all_peptides_set), file_input_protein, str(output_dir)
+                )
                 if blacklisted_peptides:
                     cleaned_dic_id_peptide = {}
                     for circ_id, info_str in dic_id_peptide.items():
@@ -1351,10 +1439,7 @@ def run_translation_validation(
     dic_orf_seqs_fallback = load_orf_fallback_sequences(circ_orf)
     known_orf_ids = set(dic_source_aa.keys()) | set(dic_orf_seqs_fallback.keys())
 
-    raw_source_ids = {
-        _resolve_output_source_header(out_id, dic_output_to_source)[1]
-        for out_id in dic_id_peptide.keys()
-    }
+    raw_source_ids = {src for _, _, src, _ in source_entries(dic_id_peptide, dic_output_to_source)}
     _raise_for_unmatched_search_ids(raw_source_ids, known_orf_ids)
 
     (
@@ -1385,12 +1470,11 @@ def run_translation_validation(
     precomputed: dict[str, dict[str, Any]] = {}
     candidate_orfs: list[tuple[str, str]] = []
     all_peptide_rows: list[tuple[str, str, int, int, str, str]] = []
-    for source_header in valid_source_ids:
+    for source_header in sorted(valid_source_ids):
         full_seq = resolve_full_orf_sequence(source_header, dic_source_aa)
         if not full_seq:
             continue
-        search_orfs_for_source = dic_source_search_orfs.get(source_header, [])
-        if len(search_orfs_for_source) > 1 and source_header in dic_source_windows:
+        if source_header in dic_source_windows:
             w_l, w_r = dic_source_windows[source_header]
             truncated_seq = full_seq.strip("*")[w_l:w_r]
         else:
@@ -1399,9 +1483,6 @@ def run_translation_validation(
                 dic_orf_seqs_fallback,
                 dic_source_search_orfs,
             )
-            if not truncated_seq and source_header in dic_source_windows:
-                w_l, w_r = dic_source_windows[source_header]
-                truncated_seq = full_seq.strip("*")[w_l:w_r]
 
         (
             pro_number_score,
@@ -1426,13 +1507,14 @@ def run_translation_validation(
         all_peptide_rows.extend(peptide_rows)
 
         gene = extract_gene_from_orf_header(source_header)
+        if not is_meaningful_gene(gene):
+            gene = getattr(dic_output_to_source, "genes", {}).get(source_header) or gene
         base_id = source_header.split("(")[0] if "(" in source_header else source_header
-        orf_base = base_id.split("-")[0] if "-" in base_id else base_id
+        orf_base = base_id.split("-ORF")[0]
         circ_info_id = extract_circ_info_id(orf_base)
         circ_strand = dic_circ_strand.get(circ_info_id, "NA")
-        bsj_location = (
-            dic_circ_orf_bsj_location.get(source_header)
-            or dic_circ_orf_bsj_location.get(source_header.split("(")[0], "0")
+        bsj_location = dic_circ_orf_bsj_location.get(source_header) or dic_circ_orf_bsj_location.get(
+            source_header.split("(")[0], "0"
         )
         search_orf_str = ",".join(dic_source_search_orfs.get(source_header, [source_header]))
         precomputed[source_header] = {
@@ -1481,21 +1563,29 @@ def run_translation_validation(
             handle.write(f"{ms_id}\t{len(orfs)}\t{';'.join(sorted(orfs)) if orfs else ''}\n")
 
     run_ires = bool(deepcip_path)
-    dic_ires_results = batch_ires_predict(
-        [oid for oid, _ in candidate_orfs],
-        f"{output_dir.as_posix()}/",
-        deepcip_path,
-        deepcip_python,
-        dic_source_orf_coords,
-        dic_circ_id_seq,
-    ) if run_ires else {}
-    dic_m6a_results = batch_m6a_predict(
-        candidate_orfs,
-        f"{output_dir.as_posix()}/",
-        deepcircm6a_path,
-        dic_source_orf_coords,
-        dic_circ_id_seq,
-    ) if deepcircm6a_path else {}
+    dic_ires_results = (
+        batch_ires_predict(
+            [oid for oid, _ in candidate_orfs],
+            f"{output_dir.as_posix()}/",
+            deepcip_path,
+            deepcip_python,
+            dic_source_orf_coords,
+            dic_circ_id_seq,
+        )
+        if run_ires
+        else {}
+    )
+    dic_m6a_results = (
+        batch_m6a_predict(
+            candidate_orfs,
+            f"{output_dir.as_posix()}/",
+            deepcircm6a_path,
+            dic_source_orf_coords,
+            dic_circ_id_seq,
+        )
+        if deepcircm6a_path
+        else {}
+    )
 
     include_gene = any(is_meaningful_gene(data["gene"]) for data in precomputed.values())
     results_buffer = []

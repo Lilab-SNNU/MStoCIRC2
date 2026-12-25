@@ -1,4 +1,4 @@
 peptide_seq	protein_group	removed_reason
 GAEAANVTGPGGVPVK	mmu_Ybx2_0003000-ORF3(123,179):5.3 PE=2 SV=1	mrna_homology
-EFSPFGSITSAK	mmu_Pabpc4_0001000-ORF3(828,947):37.3 PE=2 SV=1	mrna_homology
-ESNCYDPER	mmu_Cltc_0039000-ORF3(337,639):58.3 PE=2 SV=1	mrna_homology
+EFSPFGSITSAK	mmu_Pabpc4_0001000-ORF3(422,478):16.3 PE=2 SV=1	mrna_homology
+ESNCYDPER	mmu_Cltc_0039000-ORF3(484,585):9.3 PE=2 SV=1	mrna_homology

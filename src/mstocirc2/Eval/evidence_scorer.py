@@ -9,6 +9,7 @@ from ..ORF.bsj_truncator import (
 )
 from ..ORF.enzyme_rules import (
     check_cleavage_boundary,
+    MIN_OVERHANG,
     get_enzyme_rule,
     infer_enzyme_from_header,
 )
@@ -25,11 +26,14 @@ _NTERM_ACETYL_RE = re.compile(
 
 
 def parse_bsj_location(bsj_location_str: str) -> List[float]:
-    if not bsj_location_str or str(bsj_location_str).strip() == '0':
+    if not bsj_location_str or str(bsj_location_str).strip() == "0":
         return []
     res = []
-    for x in str(bsj_location_str).split('|'):
-        x = x.strip().split()[0]
+    for x in str(bsj_location_str).split("|"):
+        x = x.strip()
+        if not x:
+            continue
+        x = x.split()[0]
         if x:
             try:
                 res.append(float(x))
@@ -113,7 +117,8 @@ def compute_output_orf_window(
         if (out_s - src_s) % 3 == 0:
             l_0 = (out_s - src_s) // 3
             r_0 = min(full_len, (out_e - src_s + 1) // 3)
-            if 0 <= l_0 < r_0 <= full_len:
+            expected = output_aa_seq.strip("*").upper()
+            if 0 <= l_0 < r_0 <= full_len and (not expected or full_clean[l_0:r_0] == expected):
                 return (l_0, r_0)
     if output_aa_seq:
         out_clean = output_aa_seq.strip("*").upper()
@@ -143,7 +148,8 @@ def evaluate_peptide_on_orf(
     output_window: Tuple[int, int],
     mod_values: Iterable[str] | str | None,
     rule_spec: Any,
-    min_overhang: int = 2,
+    min_overhang: int = MIN_OVERHANG,
+    true_end: bool = True,
 ) -> Tuple[bool, str, bool, int]:
     full_clean = source_aa_seq.strip("*").upper()
     full_len = len(full_clean)
@@ -167,17 +173,18 @@ def evaluate_peptide_on_orf(
 
     l_0, r_0 = output_window
     in_window = [(idx, end) for idx, end in occurrences if l_0 <= idx and end <= r_0]
-    eval_occurrences = in_window if in_window else occurrences
+    if not in_window:
+        return (False, "non_bsj", False, 0)
+    exact = [(a, b) for a, b in in_window if full_clean[a:b] == pep_clean]
+    eval_occurrences = exact or in_window
 
-    overhangs = [
-        (idx, end, compute_peptide_bsj_overhang(idx, end, bsj_list))
-        for idx, end in eval_occurrences
-    ]
+    overhangs = [(idx, end, compute_peptide_bsj_overhang(idx, end, bsj_list)) for idx, end in eval_occurrences]
     best_overhang = max(ov for _, _, ov in overhangs)
     if best_overhang == 0:
         return (False, "non_bsj", False, 0)
+    min_overhang = max(MIN_OVERHANG, min_overhang)
     if best_overhang < min_overhang:
-        return (False, "min_ov_lt_2", True, best_overhang)
+        return (False, f"min_ov_lt_{min_overhang}", True, best_overhang)
 
     passing_ov = [(idx, end, ov) for idx, end, ov in overhangs if ov >= min_overhang]
     has_nterm_ac = has_protein_nterm_acetylation(mod_values)
@@ -185,15 +192,20 @@ def evaluate_peptide_on_orf(
 
     saw_trunc_nterm_acetyl = False
     for idx, end, ov in passing_ov:
-        n_truncated_touch = (l_0 > 0) and (
-            idx == l_0 or (clip_m and idx == l_0 + 1 and l_0 < full_len and full_clean[l_0] == "M")
-        )
+        if not true_end and end == full_len:
+            continue
+        pseudo_clip = l_0 > 0 and clip_m and idx == l_0 + 1 and full_clean[l_0] == "M"
+        n_truncated_touch = (l_0 > 0 and idx == l_0) or pseudo_clip
         c_truncated_touch = (r_0 < full_len) and (end == r_0)
         if n_truncated_touch and has_nterm_ac:
             saw_trunc_nterm_acetyl = True
             continue
         if n_truncated_touch or c_truncated_touch:
-            if not check_cleavage_boundary(full_clean, idx, end, rule_spec):
+            alternatives = rule_spec.get("alternatives", [rule_spec]) if isinstance(rule_spec, dict) else [rule_spec]
+            if not any(
+                check_cleavage_boundary(full_clean, idx, end, rule, true_end=true_end, require_n_cut=pseudo_clip)
+                for rule in alternatives
+            ):
                 continue
         return (True, "", True, ov)
 
@@ -203,11 +215,11 @@ def evaluate_peptide_on_orf(
 
 
 def is_standard_bsj_string(bsj: str | None) -> bool:
-    if not bsj or str(bsj).strip() == '0':
+    if not bsj or str(bsj).strip() == "0":
         return False
-    for token in str(bsj).split('|'):
+    for token in str(bsj).split("|"):
         token = token.strip()
-        if token and re.match(r'^[\d.|]+$', token) and '.' in token:
+        if token and re.match(r"^[\d.|]+$", token) and "." in token:
             return True
     return False
 
@@ -216,10 +228,10 @@ def extract_bsj_token_from_header(header: str) -> str | None:
     header_token = header.split()[0]
     match = HEADER_RE.match(header_token)
     if match:
-        bps = (match.group('bps') or '').strip()
-        if bps and re.match(r'^[\d.|]+$', bps) and '.' in bps:
+        bps = (match.group("bps") or "").strip()
+        if bps and re.match(r"^[\d.|]+$", bps) and "." in bps:
             return bps
-    parts = header.split(':')
+    parts = header.split(":")
     if len(parts) < 2:
         return None
     candidates: List[str] = []
@@ -228,31 +240,31 @@ def extract_bsj_token_from_header(header: str) -> str | None:
     else:
         candidates.append(parts[1])
     for candidate in candidates:
-        if candidate and re.match(r'^[\d.|]+$', candidate) and '.' in candidate:
+        if candidate and re.match(r"^[\d.|]+$", candidate) and "." in candidate:
             return candidate
     return None
 
 
 def compute_bsj_from_coords(header_str: str, dic_circ_len: Dict[str, int]) -> str | None:
-    match = re.search(r'\((-?\d+),(-?\d+)\)', header_str)
+    match = re.search(r"\((-?\d+),(-?\d+)\)", header_str)
     if not match:
         return None
     orf_start_1based = int(match.group(1))
     orf_end_1based = int(match.group(2))
     orf_start_0, orf_nt_len = orf_coords_to_zero_based(orf_start_1based, orf_end_1based)
     if orf_nt_len <= 0:
-        return '0'
-    base_id = header_str.split('(')[0]
-    circ_id_local = base_id.split('-ORF')[0] if '-ORF' in base_id else base_id
+        return "0"
+    base_id = header_str.split("(")[0]
+    circ_id_local = base_id.split("-ORF")[0] if "-ORF" in base_id else base_id
     circ_id_stripped = extract_circ_info_id(circ_id_local)
     circ_len = dic_circ_len.get(circ_id_local, 0) or dic_circ_len.get(circ_id_stripped, 0)
     if circ_len <= 0:
         return None
     if orf_start_0 + orf_nt_len <= circ_len:
-        return '0'
+        return "0"
     effective_nt_len = orf_effective_coding_nt_len(header_str, orf_start_1based, orf_end_1based)
     breakpoints: List[str] = []
-    j1_dist = circ_len - orf_start_0
+    j1_dist = circ_len - (orf_start_0 % circ_len)
     current_j_dist = j1_dist
     while current_j_dist < effective_nt_len:
         aa_idx = (current_j_dist // 3) + 1
@@ -262,7 +274,7 @@ def compute_bsj_from_coords(header_str: str, dic_circ_len: Dict[str, int]) -> st
         bp_str = f"{aa_idx - 1}.3" if rem == 0 else f"{aa_idx}.{rem}"
         breakpoints.append(bp_str)
         current_j_dist += circ_len
-    return '|'.join(breakpoints) if breakpoints else '0'
+    return "|".join(breakpoints) if breakpoints else "0"
 
 
 def _load_circ_len_map(circ_seq: str | None) -> Dict[str, int]:
@@ -273,13 +285,13 @@ def _load_circ_len_map(circ_seq: str | None) -> Dict[str, int]:
         return {}
     lengths: Dict[str, int] = {}
     current_name: str | None = None
-    with circ_seq_path.open('r', encoding='utf-8', errors='ignore') as handle:
+    with circ_seq_path.open("r", encoding="utf-8", errors="ignore") as handle:
         for raw_line in handle:
             line = raw_line.strip()
             if not line:
                 continue
-            if line.startswith('>'):
-                current_name = line[1:].split(':')[0]
+            if line.startswith(">"):
+                current_name = line[1:].split()[0].split(":")[0]
                 lengths[current_name] = 0
             elif current_name is not None:
                 lengths[current_name] = lengths.get(current_name, 0) + len(line)
@@ -293,14 +305,14 @@ def _resolve_bsj_for_header(
 ) -> str:
     if force_compute_all:
         computed = compute_bsj_from_coords(header, dic_circ_len)
-        return computed if computed is not None else '0'
+        return computed if computed is not None else "0"
     token = extract_bsj_token_from_header(header)
     if token:
         return token
     computed = compute_bsj_from_coords(header, dic_circ_len)
     if computed is not None:
         return computed
-    return '0'
+    return "0"
 
 
 def build_source_bsj_location(
@@ -312,18 +324,18 @@ def build_source_bsj_location(
     header_samples: List[str] = []
     circ_mapping_path = Path(circ_mapping) if circ_mapping else None
     if circ_mapping_path and circ_mapping_path.exists():
-        with circ_mapping_path.open('r', encoding='utf-8', errors='ignore') as handle:
+        with circ_mapping_path.open("r", encoding="utf-8", errors="ignore") as handle:
             handle.readline()
             for line in handle:
-                cols = line.strip('\n').split('\t')
+                cols = line.strip("\n").split("\t")
                 if len(cols) >= 2:
                     header_samples.append(cols[1].split()[0])
     else:
         circ_orf_path = Path(circ_orf)
         if circ_orf_path.exists():
-            with circ_orf_path.open('r', encoding='utf-8', errors='ignore') as handle:
+            with circ_orf_path.open("r", encoding="utf-8", errors="ignore") as handle:
                 for line in handle:
-                    if line.startswith('>'):
+                    if line.startswith(">"):
                         header_samples.append(line.strip()[1:].split()[0])
 
     standard_count = sum(
@@ -333,34 +345,34 @@ def build_source_bsj_location(
 
     dic_bsj: Dict[str, str] = {}
     if circ_mapping_path and circ_mapping_path.exists():
-        with circ_mapping_path.open('r', encoding='utf-8', errors='ignore') as handle:
+        with circ_mapping_path.open("r", encoding="utf-8", errors="ignore") as handle:
             handle.readline()
             for line in handle:
-                cols = line.strip('\n').split('\t')
+                cols = line.strip("\n").split("\t")
                 if len(cols) < 2:
                     continue
                 source_header = cols[1].split()[0]
-                source_base = source_header.split('(')[0]
+                source_base = source_header.split("(")[0]
                 src_bsj = _resolve_bsj_for_header(source_header, dic_circ_len, force_compute_all)
                 if src_bsj is not None:
                     dic_bsj[source_header] = src_bsj
                     dic_bsj[source_base] = src_bsj
                 elif source_base not in dic_bsj:
-                    out_base = cols[0].split('(')[0]
-                    fallback_bsj = dic_bsj.get(out_base, '0')
+                    out_base = cols[0].split("(")[0]
+                    fallback_bsj = dic_bsj.get(out_base, "0")
                     dic_bsj[source_header] = fallback_bsj
                     dic_bsj[source_base] = fallback_bsj
-                out_base = cols[0].split('(')[0]
+                out_base = cols[0].split("(")[0]
                 if out_base not in dic_bsj and source_base in dic_bsj:
                     dic_bsj[out_base] = dic_bsj[source_base]
     else:
         circ_orf_path = Path(circ_orf)
         if circ_orf_path.exists():
-            with circ_orf_path.open('r', encoding='utf-8', errors='ignore') as handle:
+            with circ_orf_path.open("r", encoding="utf-8", errors="ignore") as handle:
                 for line in handle:
-                    if line.startswith('>'):
+                    if line.startswith(">"):
                         header = line.strip()[1:].split()[0]
-                        base_id = header.split('(')[0]
+                        base_id = header.split("(")[0]
                         resolved = _resolve_bsj_for_header(header, dic_circ_len, force_compute_all)
                         dic_bsj[header] = resolved
                         dic_bsj[base_id] = resolved

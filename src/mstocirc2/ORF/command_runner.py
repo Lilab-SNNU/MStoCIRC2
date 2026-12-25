@@ -7,23 +7,20 @@ import re
 from typing import Any, List
 
 from ..cli_ui import CLIHelpFormatter, branded_description, help_block, join_blocks
-from ..core import CLIUsageError, make_default_module_output_dir, module_file_log, require_command
-from .bsj_truncator import filter_within_circ, postprocess_orf_records
+from ..core import CLIUsageError, make_default_module_output_dir, module_file_log
+from .bsj_truncator import postprocess_orf_records
+from .tis_selection import MUT_ATG_THRESHOLD, archive_tis, choose_starts, group_candidates
 from .circular_translator import translate_circ_orfs
-from .enzyme_rules import parse_enzyme_arg
+from .enzyme_rules import DIGEST_OPTIONS, MIN_OVERHANG, add_digest_options, parse_enzyme_arg
 from .genome_extractor import extract_sequences
-from .linear_homology import filter_by_references
 from .sequence_exporter import (
     cleanup_intermediate_files,
-    restore_duplicate_orfs,
     write_multi_enzyme_outputs,
     write_orf_db_manifest,
 )
 
 log = logging.getLogger("ORF")
 DEFAULT_START_CODONS = ["ATG", "TTG", "CTG", "GTG"]
-DEFAULT_FLANK_AA_LEN = 35
-DEFAULT_MIN_CLEAVAGES = 4
 
 
 def add_orf_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser:
@@ -52,7 +49,7 @@ def add_orf_subparser(subparsers: argparse._SubParsersAction) -> argparse.Argume
         description=branded_description(
             "Predict circRNA ORFs, apply enzyme-aware BSJ truncation and deduplication, and export the FASTA, "
             "mapping, and optional search reference database files required by downstream modules.",
-            "mstocirc2 orf -cp <FILE> [sequence-mode options | genome-mode options] [options]",
+            "mstocirc2 orf [-cp <FILE>] [sequence-mode options | genome-mode options] [options]",
         ),
         epilog=epilog,
     )
@@ -76,7 +73,7 @@ def add_orf_subparser(subparsers: argparse._SubParsersAction) -> argparse.Argume
         dest="canonical_protein",
         metavar="<FILE>",
         nargs="+",
-        required=True,
+        default=None,
         help="One or more canonical linear proteome FASTA files used for homology filtering.",
     )
     req.add_argument(
@@ -153,27 +150,6 @@ def add_orf_subparser(subparsers: argparse._SubParsersAction) -> argparse.Argume
 
     opt = parser.add_argument_group("ORF settings")
     opt.add_argument(
-        "-ml",
-        "--min-orf-len",
-        dest="min_orf_len",
-        metavar="<INT>",
-        type=int,
-        default=6,
-        help="Minimum amino-acid length retained after ORF translation. Valid range: value >= 1. Default: 6.",
-    )
-    opt.add_argument(
-        "-fl",
-        "--flank-aa-len",
-        dest="flank_aa_len",
-        metavar="<INT>",
-        type=int,
-        default=DEFAULT_FLANK_AA_LEN,
-        help=(
-            "Minimum flanking amino-acid window applied during enzyme-aware BSJ truncation. "
-            f"Valid range: value >= 0. Default: {DEFAULT_FLANK_AA_LEN}."
-        ),
-    )
-    opt.add_argument(
         "-ez",
         "--enzyme",
         dest="enzyme",
@@ -197,6 +173,13 @@ def add_orf_subparser(subparsers: argparse._SubParsersAction) -> argparse.Argume
             f"'ATG,TTG,CTG,GTG'. Default: {','.join(DEFAULT_START_CODONS)}."
         ),
     )
+    opt.add_argument(
+        "--kingdom",
+        choices=("plant", "animal"),
+        default="plant",
+        help="Genetic code and initiation rules. Default: plant.",
+    )
+    add_digest_options(opt)
     return parser
 
 
@@ -269,8 +252,10 @@ def _normalize_ref_proteome_arg(raw_value: Any) -> List[str]:
 
 def run_orf_prediction(args: Any) -> int:
     use_sequence_mode = _validate_orf_inputs(args)
-    if not use_sequence_mode:
-        require_command("bedtools")
+    limits = {k: getattr(args, k, v) for k, v in DIGEST_OPTIONS.items()}
+    limits["min_overhang"] = MIN_OVERHANG
+    if limits["max_missed_cleavages"] < 0 or not 1 <= limits["min_pep_len"] <= limits["max_pep_len"]:
+        raise CLIUsageError("Invalid peptide length or missed cleavage limits.")
     start_codon_list = _parse_start_codon_list(args.start_codon)
     try:
         enzymes = parse_enzyme_arg(getattr(args, "enzyme", None))
@@ -282,16 +267,11 @@ def run_orf_prediction(args: Any) -> int:
         if not Path(rp_path).expanduser().is_file():
             raise FileNotFoundError(f"Reference proteome FASTA not found: '{rp_path}'.")
 
-    raw_flank = getattr(args, "flank_aa_len", None)
-    flank_aa_len = DEFAULT_FLANK_AA_LEN if raw_flank is None else int(raw_flank)
+    flank = limits["max_pep_len"]
     output_dir = _resolve_output_dir(args.out_circ_file)
     args.out_circ_file = str(output_dir)
     output_prefix = f"{output_dir.as_posix()}/"
-    protein_ref_list = (
-        args.canonical_protein
-        if isinstance(args.canonical_protein, list)
-        else [args.canonical_protein]
-    )
+    protein_ref_list = _normalize_ref_proteome_arg(args.canonical_protein)
 
     with module_file_log(output_dir):
         mode_label = "sequence-input mode" if use_sequence_mode else "genome-based mode"
@@ -300,15 +280,24 @@ def run_orf_prediction(args: Any) -> int:
         log.info("Start codons: %s", ",".join(start_codon_list))
         log.info("Proteases: %s", ",".join(enzymes))
 
-        extract_sequences(args, output_prefix)
+        log.info("Peptide constraints: %s", limits)
+        kingdom = getattr(args, "kingdom", "plant")
+        log.info("Kingdom: %s", kingdom)
+        circ_meta = extract_sequences(args, output_prefix)
 
         raw_records = translate_circ_orfs(
             fasta_path=f"{output_prefix}circRNA_full_length.fasta",
-            min_orf_len=args.min_orf_len,
-            flank_aa_len=flank_aa_len,
+            min_orf_len=limits["min_pep_len"],
             start_codons=start_codon_list,
+            circ_meta=circ_meta,
+            kingdom=kingdom,
+            max_pep_len=limits["max_pep_len"],
         )
 
+        groups = group_candidates(raw_records, flank, start_codon_list)
+        selected = choose_starts(groups, flank, kingdom)
+        archive = output_dir / "circRNA_all_inframe_tis.tsv"
+        archive_tis(archive, groups, selected)
         is_multi_enzyme = len(enzymes) > 1
         primary_enzyme = "trypsin" if "trypsin" in enzymes else enzymes[0]
         enzyme_records: dict[str, list[dict[str, Any]]] = {}
@@ -316,25 +305,22 @@ def run_orf_prediction(args: Any) -> int:
         for ez in enzymes:
             tag_enzyme = is_multi_enzyme or (ez != "trypsin")
             log.info("Applying enzyme-aware BSJ truncation (%s).", ez)
-            stage1 = postprocess_orf_records(
+            retained = postprocess_orf_records(
                 raw_records,
-                flank_aa_len,
+                flank,
                 start_codon_list=start_codon_list,
                 enzyme_name=ez,
-                min_cleavages=DEFAULT_MIN_CLEAVAGES,
+                limits=limits,
+                references=protein_ref_list + ref_proteome_list,
                 tag_enzyme=tag_enzyme,
+                selection=(groups, selected),
             )
-            log.info("BSJ-filtered ORFs (%s): %d", ez, len(stage1))
-
-            log.info("Removing intra-circRNA duplicate ORFs (%s).", ez)
-            stage2 = filter_within_circ(stage1)
-            log.info("Deduplicated ORFs (%s): %d", ez, len(stage2))
-
-            log.info("Filtering ORFs against linear reference proteomes (%s).", ez)
-            stage3 = filter_by_references(stage2, protein_ref_list)
-            log.info("Homology-filtered ORFs (%s): %d", ez, len(stage3))
-
-            enzyme_records[ez] = restore_duplicate_orfs(stage3)
+            log.info(
+                "Retained mappings: %d. Unique sequences: %d",
+                len(retained),
+                len({r["sequence"] for r in retained}),
+            )
+            enzyme_records[ez] = retained
 
         export_info = write_multi_enzyme_outputs(output_prefix, enzyme_records, primary_enzyme)
         extra_kept = list(export_info["kept_files"])
@@ -346,9 +332,7 @@ def run_orf_prediction(args: Any) -> int:
             ref_input: Any = ref_proteome_list[0] if len(ref_proteome_list) == 1 else ref_proteome_list
             for ez in enzymes:
                 db_filename = (
-                    f"decoys-contam-database_{ez}.fasta"
-                    if is_multi_enzyme
-                    else "decoys-contam-database.fasta"
+                    f"decoys-contam-database_{ez}.fasta" if is_multi_enzyme else "decoys-contam-database.fasta"
                 )
                 log.info("Building reference search database (%s): %s", ez, db_filename)
                 db_path = assemble_database(
@@ -356,6 +340,7 @@ def run_orf_prediction(args: Any) -> int:
                     linear_protein_path=ref_input,
                     output_dir=str(output_dir),
                     output_filename=db_filename,
+                    enzyme=ez,
                 )
                 resolved_db = Path(db_path).resolve()
                 reference_databases[ez] = str(resolved_db)
@@ -368,6 +353,22 @@ def run_orf_prediction(args: Any) -> int:
             "orf_nt_fastas": export_info["orf_nt_fastas"],
             "reference_databases": reference_databases,
             "mapping_file": export_info["mapping_file"],
+            "all_inframe_tis": str(archive.resolve()),
+            "kingdom": kingdom,
+            "start_codons": start_codon_list,
+            **limits,
+            "dna_seq": str(args.dna_seq),
+            "window_method": "peptide_envelope",
+            "decoy_method": "cleavage_preserving_pseudo_reverse",
+            "trypsin_rules": ["KR/P", "KR"],
+            "circ_seq": str(args.circ_seq_file),
+            "circ_info": str(args.circ_info),
+            "dna_gff": str(args.dna_gff),
+            "canonical_protein": protein_ref_list,
+            "ref_proteome": ref_proteome_list,
+            "nuclear_tis": sorted({ev["model"] for ev in selected.values() if ev["entry"]["origin"] == "nuclear"}),
+            "mut_atg_threshold": MUT_ATG_THRESHOLD,
+            "organelle_tis": "Shine-Dalgarno AGGAGG, 4-12 nt spacer",
         }
         write_orf_db_manifest(output_prefix, manifest_data)
         cleanup_intermediate_files(output_prefix, use_sequence_mode, extra_kept=extra_kept)

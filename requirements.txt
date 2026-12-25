@@ -26,8 +26,8 @@ torch>=2.3.1,<3
 # Optional predictor runtimes that are also outside pip resolution:
 # - DeepCIP: upstream-managed Linux toolchain with Python 3.8, Perl, Anaconda,
 #   ViennaRNA/RNAplfold, and Seqkit
-# - DeepCircM6A: bundled in this repository, but still requires the Python
-#   package `torch` above
+# - TranslationAI (ORF nuclear TIS scoring) and DeepCircM6A (Eval m6A
+#   scoring): bundled in this repository and require `torch` above
 #
 # DEA also depends on an external R runtime:
 # - R >= 4.3 with Rscript on PATH
@@ -39,4 +39,4 @@ torch>=2.3.1,<3
 # - FragPipe DIA workflows also require `fragpipe-speclib`, `easypqp`, and
 #   `lxml`, but those packages belong in the user-selected FragPipe DIA Python
 #   environment rather than the default MStoCIRC2 installation environment.
-#   See docs/dia-python-runtime.md for the validated setup flow.
+#   See README.md for the DIA Python runtime requirements.

@@ -275,9 +275,11 @@ def _run_orf_stage(args: argparse.Namespace, output_dir: str) -> Path:
                 "find_circ",
                 "circexplorer",
                 "CIRI",
-                "min_orf_len",
-                "flank_aa_len",
                 "start_codon",
+                "kingdom",
+                "max_missed_cleavages",
+                "min_pep_len",
+                "max_pep_len",
                 "enzyme",
                 "ref_proteome",
             ],
@@ -510,8 +512,9 @@ def _add_orf_inputs(parser: argparse.ArgumentParser) -> None:
     genome.add_argument("-ce", "--circexplorer", dest="circexplorer", metavar="<FILE>", default="none", help="Path to the CIRCexplorer result file.")
     genome.add_argument("-ciri", "--ciri", dest="CIRI", metavar="<FILE>", default="none", help="Path to the CIRI result file.")
     opt = parser.add_argument_group("ORF settings")
-    opt.add_argument("-ml", "--min-orf-len", dest="min_orf_len", metavar="<INT>", type=int, default=6, help="Minimum amino-acid length retained after ORF translation. Valid range: value >= 1. Default: 6.")
-    opt.add_argument("-fl", "--flank-aa-len", dest="flank_aa_len", metavar="<INT>", type=int, default=35, help="Minimum flanking amino-acid window applied during enzyme-aware BSJ cropping. Valid range: value >= 0. Default: 35.")
+    from .ORF.enzyme_rules import add_digest_options
+    add_digest_options(opt)
+    opt.add_argument("--kingdom", choices=("plant", "animal"), default="plant", help="Genetic code and initiation rules. Default: plant.")
     opt.add_argument("-sc", "--start-codon", dest="start_codon", metavar="<CODON_LIST>", default=None, help="Comma-separated DNA start codons used for ORF prediction, for example 'ATG,TTG,CTG,GTG'. Default: ATG,TTG,CTG,GTG.")
     opt.add_argument("-ez", "--enzyme", dest="enzyme", metavar="<ENZYME>", nargs="+", default=None, help="Protease enzyme name(s) for BSJ-aware ORF cropping, comma- or space-separated (for example trypsin, trypsin_nop, lysc, legumain, gluc, aspn, chymotrypsin, argc). Default: trypsin.")
     opt.add_argument("-rp", "--ref-proteome", dest="ref_proteome", metavar="<FILE>", nargs="+", default=None, help="Optional reference proteome FASTA file(s) used in the ORF stage to prebuild target+decoy+contaminant FragPipe search database(s). Kept separate from '-cp/--canonical-protein'.")

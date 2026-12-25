@@ -15,31 +15,12 @@ from .bsj_truncator import (
 log = logging.getLogger(__name__)
 
 
-def restore_duplicate_orfs(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    seq_to_records: Dict[str, List[Dict[str, Any]]] = {}
-    for r in records:
-        seq_to_records.setdefault(r["sequence"], []).append(r)
-    dup_seqs = {seq for seq, recs in seq_to_records.items() if len(recs) > 1}
-    restored: List[Dict[str, Any]] = []
-    for r in records:
-        if r["sequence"] in dup_seqs:
-            source_h = r.get("source_header", r["header"])
-            source_seq = r.get("source_sequence", r["sequence"])
-            source_nt = r.get("source_nt_sequence", r.get("nt_sequence", ""))
-            restored.append(
-                {
-                    "header": source_h,
-                    "sequence": source_seq,
-                    "nt_sequence": source_nt,
-                    "order": r["order"],
-                    "source_header": source_h,
-                    "source_sequence": source_seq,
-                    "source_nt_sequence": source_nt,
-                }
-            )
-        else:
-            restored.append(r)
-    return deduplicate_orf_headers(restored)
+def representatives(records):
+    unique = {}
+    for record in records:
+        representative = unique.setdefault(record["sequence"], record)
+        record["output_header"] = representative["header"]
+    return list(unique.values())
 
 
 def _write_fasta_pair(
@@ -56,19 +37,21 @@ def _write_fasta_pair(
 
 
 def _write_mapping_file(mapping_path: Path, records: List[Dict[str, Any]]) -> None:
-    seen_output: set[str] = set()
     with mapping_path.open("w", encoding="utf-8") as f:
-        f.write("Output_ORF\tSource_ORF\tSource_AA_Seq\tSource_NT_Seq\n")
+        fields = "Output_ORF Source_ORF Source_AA_Seq Source_NT_Seq Window_Start_1based Window_End_1based Window_BSJ circRNA_ID bp_type Role Enzyme Origin Codon Genes Parent_CDS New_Peptides_IL"
+        f.write("\t".join(fields.split()) + "\n")
         for r in records:
-            out_hdr = r["header"]
-            if out_hdr in seen_output:
-                continue
-            seen_output.add(out_hdr)
-            f.write(
-                f"{out_hdr}\t{r.get('source_header', out_hdr)}\t"
-                f"{r.get('source_sequence', r['sequence'])}\t"
-                f"{r.get('source_nt_sequence', r.get('nt_sequence', ''))}\n"
+            values = [
+                r.get("output_header", r["header"]),
+                r.get("source_header", r["header"]),
+                r.get("source_sequence", r["sequence"]),
+                r.get("source_nt_sequence", r.get("nt_sequence", "")),
+            ]
+            values.extend(
+                r.get(k, "")
+                for k in ("left", "right", "bp", "base", "phase", "role", "enzyme", "origin", "codon", "gene", "anchor", "new_peptides")
             )
+            f.write("\t".join(map(str, values)) + "\n")
 
 
 def write_final_outputs(out_circ_file: str, final_records: List[Dict[str, Any]]) -> None:
@@ -77,7 +60,7 @@ def write_final_outputs(out_circ_file: str, final_records: List[Dict[str, Any]])
     _write_fasta_pair(
         out_dir / "circRNA_bsj_corf.fasta",
         out_dir / "circRNA_bsj_corf_nt.fasta",
-        normalized,
+        representatives(normalized),
     )
     _write_mapping_file(out_dir / "circRNA_ORF_mapping.tsv", normalized)
 
@@ -94,6 +77,7 @@ def write_multi_enzyme_outputs(
         cleaned = recs if has_gene else strip_gene_from_records(recs)
         normalized_by_enzyme[ez] = deduplicate_orf_headers(cleaned)
 
+    distinct = {ez: representatives(recs) for ez, recs in normalized_by_enzyme.items()}
     enzymes = list(normalized_by_enzyme.keys())
     is_multi = len(enzymes) > 1
     orf_fastas: Dict[str, str] = {}
@@ -109,7 +93,7 @@ def write_multi_enzyme_outputs(
         ez = enzymes[0]
         aa_path = out_dir / "circRNA_bsj_corf.fasta"
         nt_path = out_dir / "circRNA_bsj_corf_nt.fasta"
-        _write_fasta_pair(aa_path, nt_path, normalized_by_enzyme[ez])
+        _write_fasta_pair(aa_path, nt_path, distinct[ez])
         orf_fastas[ez] = str(aa_path.resolve())
         orf_nt_fastas[ez] = str(nt_path.resolve())
     else:
@@ -118,11 +102,11 @@ def write_multi_enzyme_outputs(
             nt_name = f"circRNA_bsj_corf_{ez}_nt.fasta"
             aa_path = out_dir / aa_name
             nt_path = out_dir / nt_name
-            _write_fasta_pair(aa_path, nt_path, normalized_by_enzyme[ez])
+            _write_fasta_pair(aa_path, nt_path, distinct[ez])
             orf_fastas[ez] = str(aa_path.resolve())
             orf_nt_fastas[ez] = str(nt_path.resolve())
             kept_files.extend([aa_name, nt_name])
-        primary_recs = normalized_by_enzyme[primary_enzyme]
+        primary_recs = distinct[primary_enzyme]
         _write_fasta_pair(
             out_dir / "circRNA_bsj_corf.fasta",
             out_dir / "circRNA_bsj_corf_nt.fasta",
@@ -161,6 +145,7 @@ def cleanup_intermediate_files(
     out_dir = Path(out_circ_file)
     kept = {
         "circRNA_full_length.fasta",
+        "circRNA_all_inframe_tis.tsv",
         "circRNA_bsj_corf.fasta",
         "circRNA_bsj_corf_nt.fasta",
         "circRNA_ORF_mapping.tsv",
@@ -171,7 +156,21 @@ def cleanup_intermediate_files(
     if extra_kept:
         kept.update(extra_kept)
 
-    for path in out_dir.iterdir():
+    generated = {
+        "dna_exon.gff",
+        "dna_exon_s.gff",
+        "dna_gene_id.gff",
+        "circ_uniq.bed",
+        "circ_uniq.filtered.bed",
+        "circ_seq.fasta",
+        "circ_slef_seq.fasta",
+        "circ_pr.txt",
+        "circ_exon_connect.fasta",
+        "circ_exon.gff",
+        "fallback_exon.bed",
+        "fallback_exon.fasta",
+    }
+    for path in (out_dir / name for name in generated if not use_sequence_mode):
         if not path.is_file() or path.name in kept:
             continue
         path.unlink()
